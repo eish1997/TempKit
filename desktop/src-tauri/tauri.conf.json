@@ -14,6 +14,36 @@
     }
   },
   "bundle": {
-    "active": false
+    "targets": [
+      "nsis"
+    ],
+    "windows": {
+      "allowDowngrades": false,
+      "webviewInstallMode": {
+        "silent": true,
+        "type": "downloadBootstrapper"
+      },
+      "nsis": {
+        "displayLanguageSelector": false,
+        "languages": [
+          "SimpChinese"
+        ],
+        "installMode": "currentUser"
+      }
+    },
+    "createUpdaterArtifacts": true,
+    "active": true
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEE0MzFERjYxRUJFNzcxNDYKUldSR2NlZnJZZDh4cFAzZmtzNTkrT3ROQkZ5ZERXcU5adGZ2M0dkR3FTSERLUTB2UitNdlZBV0YK",
+      "windows": {
+        "installMode": "passive"
+      },
+      "endpoints": [
+        "https://github.com/eish1997/TempKit/releases/latest/download/latest.json"
+      ],
+      "requireSignedVersion": true
+    }
   }
 }

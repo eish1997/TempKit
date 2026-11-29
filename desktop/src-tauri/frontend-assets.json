@@ -40,7 +40,8 @@
     "vendor/licenses/lucide-static.txt",
     "panel-frame.js",
     "tool-choice-bar.js",
-    "arke-icon.svg"
+    "arke-icon.svg",
+    "update-settings.js"
   ],
   "diagnostics": [
     "board-capacity.js",

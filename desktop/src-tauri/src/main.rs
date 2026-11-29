@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod board;
 mod shortcuts;
+mod updates;
 mod tool_registry;
 mod external_tools;
 mod official_tools;

@@ -570,6 +570,10 @@ toolBar.addEventListener('pointerup',e=>{
 toolBar.addEventListener('click',e=>{
  if(ignoreToolClick){ignoreToolClick=false;e.preventDefault();e.stopImmediatePropagation();}
 },true);
+await window.__TAURI__.event.listen('update-status',e=>{
+ if(e.payload.phase==='ready')hints.set('app-update',{priority:10,text:'新版本已下载',actionText:'查看更新',action:()=>manager('settings')});
+ else hints.clear('app-update');
+});
 await window.__TAURI__.event.listen('config-changed',e=>{if(e.payload==='toolRegistry'){refreshInkPlugin();if(storageReady)refreshNotesPlugin();}});
 await refreshInkPlugin();
 $('receipt-show').onclick=()=>trackBoardWork((async()=>{if(inkTools?.active)await switchInk(false);if(notesMode.active){await switchNotes(false);if(notesMode.active)return;}for(const j of jobs)j.hidden=false;showCanvas(true);renderJobs();})());
@@ -651,7 +655,7 @@ nativeChannel.onmessage=async event=>{
    await exitTrace('quit-save-scene');
    if(storageReady)await persistDurable();
    await invoke('tools_flush');await exitTrace('quit-host-barrier');await invoke('board_quit_saved');
-  }catch(error){if(!notesMode.active)await invoke('notes_release').catch(()=>{});quitting=false;document.body.inert=false;notice('退出前保存失败，请保留当前页面：'+String(error));if(diagnostic==='generation-recovery')await invoke('board_capacity_progress',{result:{step:'quit-error',error:String(error)}});}
+  }catch(error){await invoke('updates_save_failed',{error:String(error)}).catch(()=>{});if(!notesMode.active)await invoke('notes_release').catch(()=>{});quitting=false;document.body.inert=false;notice('退出前保存失败，请保留当前页面：'+String(error));if(diagnostic==='generation-recovery')await invoke('board_capacity_progress',{result:{step:'quit-error',error:String(error)}});}
   return;
  }
  if(event.type==='show-panel'){if(notesMode.active){await trackBoardWork(switchNotes(false));if(notesMode.active)return;}setPassThrough(false,true);await restorePanel(true);await syncNative()}

@@ -110,3 +110,13 @@ body.desktop-mode .board-image figure,body.desktop-mode .board-image.selected fi
 /* Keep scaled image paint bounds stable: layout-offset moves leave stale edge
    pixels in WebView2. Individual translation precedes the existing image scale. */
 .board-image{left:0;top:0}
+
+/* Continuous host-owned width control; compatible with existing tool palettes. */
+#ink-tools .tool-width-slider{position:relative;display:block;flex:3 0 60px;height:24px;min-width:60px;margin-left:6px;color:var(--text);cursor:ew-resize;--width-position:6.45%}
+#ink-tools .tool-width-wedge{position:absolute;inset:4px 5px;pointer-events:none;background:currentColor;opacity:.65;clip-path:polygon(0 47%,100% 0,100% 100%,0 53%)}
+#ink-tools .tool-width-slider:after{content:'';position:absolute;top:2px;bottom:2px;left:calc(5px + (100% - 10px)*var(--width-fraction,.0645));width:2px;background:var(--text);box-shadow:0 0 0 2px var(--bg);border-radius:2px;pointer-events:none}
+#ink-tools .tool-width-slider input{position:absolute;inset:0;width:100%;height:24px;margin:0;opacity:0;cursor:ew-resize;touch-action:none}
+#ink-tools .tool-width-slider:focus-within{outline:1px solid var(--text);outline-offset:2px;border-radius:3px}
+/* Images already fit their original aspect ratio. A fractional transformed
+   overflow clip can leave stale bottom-edge pixels during upward dragging. */
+body .board-image figure{overflow:visible}

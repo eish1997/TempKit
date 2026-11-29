@@ -1,0 +1,83 @@
+param([Parameter(Mandatory=$true)][string]$ReleaseDirectory,[Parameter(Mandatory=$true)][string]$ExpectedExecutableSHA256,[string]$PreviousSHA256='D64C91953BBA598A51FB2BC1C0A6596266C111BA24E396C3003F03D6D413BD4B')
+$ErrorActionPreference='Stop'
+$project=Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
+$release=(Resolve-Path -LiteralPath $ReleaseDirectory).Path
+$identity=Get-Content -LiteralPath (Join-Path $release 'release-identity.json') -Raw|ConvertFrom-Json
+if($ExpectedExecutableSHA256 -ne $identity.installedExecutableSHA256){throw 'Expected installed identity must match the NSIS-marked executable, not the loose build'}
+$installer=Join-Path $release $identity.installer
+if((Get-FileHash -LiteralPath $installer).Hash -ne $identity.sha256){throw 'Installer identity differs'}
+$daily=Join-Path $env:LOCALAPPDATA 'QuickGen/quickgen-desktop.exe'
+$installedDirectory=Join-Path $env:LOCALAPPDATA 'QuickGen'
+$installedExe=Join-Path $installedDirectory 'quickgen-desktop.exe'
+if($identity.version -ne '0.1.0' -or (Get-Item -LiteralPath $daily).VersionInfo.ProductVersion -ne '0.2.0'){throw 'Only the authorized unpublished 0.2.0 to 0.1.0 switch is supported'}
+$uninstaller=Join-Path $installedDirectory 'uninstall.exe'
+if(!(Test-Path -LiteralPath $uninstaller)){throw 'Official uninstaller missing'}
+if((Get-FileHash -LiteralPath $daily).Hash -ne $PreviousSHA256){throw 'Daily identity changed'}
+$running=@(Get-CimInstance Win32_Process|Where-Object {$_.Name -match '^(QuickGen|quickgen-desktop)\.exe$' -and $_.CommandLine -notmatch '--isolated-data'})
+if($running.Count -gt 1 -or ($running.Count -eq 1 -and $running[0].ExecutablePath -ne $daily)){throw 'Expected only the verified daily instance, or an already closed application'}
+$owned=$null
+if($running.Count -eq 1){$owned=Get-Process -Id $running[0].ProcessId;$null=$owned.Handle}
+$helper=Get-Content -LiteralPath (Join-Path $PSScriptRoot 'test-rich-desktop.ps1') -Raw
+$match=[regex]::Match($helper,"(?s)Add-Type -TypeDefinition @'\r?\n(.*?)\r?\n'@")
+if(!$match.Success){throw 'Native helper missing'}
+Add-Type -TypeDefinition $match.Groups[1].Value
+$windows=@()
+if($owned){$windows=@([RichTestDesktop]::Windows([IntPtr]::Zero,$owned.Id)|Where-Object {$_.title -eq 'QuickGen'});if($windows.Count -ne 1){throw 'Main window identity ambiguous'}}
+$backup=Join-Path $project ('desktop/evidence/auto-update/rebased-'+[guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $backup|Out-Null
+Copy-Item -LiteralPath $daily -Destination (Join-Path $backup 'quickgen-desktop-old.exe')
+if((Get-FileHash -LiteralPath (Join-Path $backup 'quickgen-desktop-old.exe')).Hash -ne $PreviousSHA256){throw 'Old executable backup differs'}
+$shortcut=Join-Path ([Environment]::GetFolderPath('Desktop')) 'QuickGen.lnk'
+if(Test-Path -LiteralPath $shortcut){Copy-Item -LiteralPath $shortcut -Destination (Join-Path $backup 'QuickGen-old.lnk')}
+$result=[ordered]@{oldPid=$owned.Id;oldSHA256=$PreviousSHA256;newSHA256=$ExpectedExecutableSHA256;installerSHA256=$identity.sha256;backup=$backup;productionMigration=$false;status='closing'}
+$setup=$null;$started=$null;$uninstall=$null
+Copy-Item -LiteralPath $uninstaller -Destination (Join-Path $backup 'uninstall-old.exe')
+try{
+ if($owned){
+  [RichTestDesktop]::CloseMain($windows[0].handle,$owned.Id)
+  if(!$owned.WaitForExit(30000) -or $owned.ExitCode -ne 0){throw 'Normal save/exit failed; no force or install'}
+  $result.oldExitCode=$owned.ExitCode
+ }else{$result.alreadyClosed=$true}
+ $profiles=@((Join-Path $env:APPDATA 'com.quickgen.desktop'),(Join-Path $env:LOCALAPPDATA 'com.quickgen.desktop'))
+ $until=[DateTime]::UtcNow.AddSeconds(30)
+ do{
+  $profileUsers=@(Get-CimInstance Win32_Process|Where-Object {$candidateProcess=$_;$candidateProcess.Name -eq 'msedgewebview2.exe' -and $candidateProcess.CommandLine -and @($profiles|Where-Object {$candidateProcess.CommandLine.IndexOf($_,[StringComparison]::OrdinalIgnoreCase)-ge 0}).Count})
+  if(!$profileUsers.Count){break};Start-Sleep -Milliseconds 250
+ }while([DateTime]::UtcNow -lt $until)
+ if($profileUsers.Count){throw 'Production profile still open; not installing'}
+ $dataBackup=((& (Join-Path $PSScriptRoot 'backup-before-migration.ps1') -DestinationRoot $backup) -join "`n")|ConvertFrom-Json
+ if(!$dataBackup.verified){throw 'Full backup verification failed'}
+ $result.dataBackup=$dataBackup.directory;$result.backedUpFiles=$dataBackup.fileCount
+ if(@(Get-CimInstance Win32_Process|Where-Object {$_.Name -match '^(QuickGen|quickgen-desktop)\.exe$' -and $_.CommandLine -notmatch '--isolated-data'}).Count){throw 'Another production instance started; no installation'}
+ # Official /UPDATE prevents deletion of app data and preserves startup/shortcut state.
+ $uninstall=Start-Process -FilePath $uninstaller -ArgumentList @('/S','/UPDATE',('_?='+$installedDirectory)) -WindowStyle Hidden -PassThru
+ $null=$uninstall.Handle
+ if(!$uninstall.WaitForExit(60000) -or $uninstall.ExitCode -ne 0){throw 'Test installation removal did not complete normally; not forced'}
+ $result.testUninstallExitCode=$uninstall.ExitCode
+ $setup=Start-Process -FilePath $installer -ArgumentList '/S' -WindowStyle Hidden -PassThru
+ $null=$setup.Handle
+ if(!$setup.WaitForExit(120000)){throw 'Installer still running; retained for investigation, not killed'}
+ $result.installerExitCode=$setup.ExitCode
+ if($setup.ExitCode -ne 0){throw 'Installer failed; old portable executable retained'}
+ if((Get-FileHash -LiteralPath $installedExe).Hash -ne $ExpectedExecutableSHA256){throw 'Installed executable differs from accepted candidate'}
+ if(!(Test-Path -LiteralPath (Join-Path $installedDirectory 'uninstall.exe'))){throw 'Official uninstaller missing'}
+ $manifest=Get-Content -LiteralPath (Join-Path $dataBackup.directory 'manifest.json') -Raw|ConvertFrom-Json
+ foreach($record in $manifest.files){
+  $source=Join-Path $manifest.sources.($record.root) $record.relative
+  if((Get-FileHash -LiteralPath $source).Hash -ne $record.sha256){throw 'Installer changed existing application data'}
+ }
+ $result.allDataUnchangedByInstall=$true
+ $result.installedPath=$installedExe;$result.version=(Get-Item -LiteralPath $installedExe).VersionInfo.ProductVersion
+ $started=Start-Process -FilePath $installedExe -WorkingDirectory $installedDirectory -WindowStyle Hidden -PassThru
+ $result.newPid=$started.Id
+ $until=[DateTime]::UtcNow.AddSeconds(30)
+ do{Start-Sleep -Milliseconds 250;$visible=@([RichTestDesktop]::Windows([IntPtr]::Zero,$started.Id)|Where-Object {$_.visible -and $_.title -eq 'QuickGen'})}while(!$visible.Count -and !$started.HasExited -and [DateTime]::UtcNow -lt $until)
+ if(!$visible.Count){throw 'Installed application main window not observed'}
+ $result.windows=$visible;$result.oldExecutableBackupPreserved=((Get-FileHash -LiteralPath (Join-Path $backup 'quickgen-desktop-old.exe')).Hash -eq $PreviousSHA256)
+ $result.status='installed-and-restarted'
+ $result|ConvertTo-Json -Depth 6
+}catch{
+ $result.status='failed';$result.error=$_.Exception.Message
+
+ throw
+}finally{$result|ConvertTo-Json -Depth 7|Set-Content -LiteralPath (Join-Path $backup 'installation-result.json') -Encoding utf8}

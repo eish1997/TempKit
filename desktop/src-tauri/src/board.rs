@@ -104,18 +104,35 @@ fn board_probe(elapsed:f64){if elapsed.is_finite()&&elapsed>=0.{diagnostic_recor
 fn diagnostic_record(value:Value){if diagnostic_mode().is_empty(){return}if let Ok(path)=std::env::var("QUICKGEN_DIAGNOSTIC_STATUS"){use std::io::Write;if let Ok(mut f)=std::fs::OpenOptions::new().append(true).create(true).open(std::path::Path::new(&path).with_extension("timings.jsonl")){let _=writeln!(f,"{}",value);}}}
 #[tauri::command]
 fn board_quit(app:tauri::AppHandle){request_quit(&app)}
-fn request_quit(app:&tauri::AppHandle){
+pub(crate) fn request_quit(app:&tauri::AppHandle){
  // A page that never subscribed cannot acknowledge a flush (e.g. a WebView error page).
  // Once subscribed, retain the full save barrier; never time out and discard edits.
  let subscribed=app.state::<State>().bridge.lock().map(|b|b.is_some()).unwrap_or(true);
  if !subscribed{app.exit(0);return}
  app.state::<State>().quit_requested.store(true,Ordering::Relaxed);send(app,json!({"type":"flush-and-quit"}));
 }
+pub(crate) fn request_update_quit(app:&tauri::AppHandle)->Result<(),String>{
+ let state=app.state::<State>();
+ if !state.bridge.lock().map_err(|e|e.to_string())?.is_some(){return Err("主面板尚未准备好保存，请稍后重试".into())}
+ if state.quit_requested.compare_exchange(false,true,Ordering::SeqCst,Ordering::SeqCst).is_err(){return Err("已有退出请求，请等待保存完成".into())}
+ send(app,json!({"type":"flush-and-quit"}));Ok(())
+}
+pub(crate) fn cancel_update_quit(app:&tauri::AppHandle){app.state::<State>().quit_requested.store(false,Ordering::SeqCst);}
 #[tauri::command]
 async fn board_quit_saved(window:tauri::WebviewWindow)->Result<(),String>{
  if window.label()!="main"||!window.state::<State>().quit_requested.load(Ordering::Relaxed){return Err("No pending main-board exit".into())}
  crate::resource_commands::image_shutdown(window.clone()).await?;
  window.state::<State>().quit_requested.store(false,Ordering::Relaxed);
+ if crate::updates::requested(window.app_handle()){
+  let result=async {
+   crate::resource_commands::recovery_export(window.clone()).await?;
+   crate::updates::install_after_save(window.app_handle())
+  }.await;
+  if let Err(error)=result{
+   let error=match crate::resource_commands::image_resume(window.clone()).await{Ok(_)=>error,Err(resume)=>format!("{error}；任务恢复失败：{resume}")};
+   crate::updates::failed(window.app_handle(),&error);return Err(error)
+  }
+ }
  window.app_handle().exit(0);Ok(())
 }
 #[tauri::command]
@@ -214,13 +231,14 @@ fn setup_tray(app:&tauri::App)->tauri::Result<()>{
  Ok(())
 }
 pub fn run(){let context=tauri::tauri_build_context!();let stop=Arc::new(AtomicBool::new(false));let worker_stop=stop.clone();
- let built=tauri::Builder::default().manage(crate::tool_windows::Runtime::default()).register_uri_scheme_protocol("qgtool",crate::tool_windows::serve).register_uri_scheme_protocol("qgpanel",crate::tool_windows::serve_panel).manage(crate::ink_windows::InkHost::default()).manage(crate::note_windows::FlushState::default()).manage(State::default()).manage(crate::shortcuts::Host::default()).manage(crate::resource_commands::ResourceHost::default()).setup(move|app|{
+ let built=tauri::Builder::default().plugin(tauri_plugin_updater::Builder::new().build()).manage(crate::updates::Host::default()).manage(crate::tool_windows::Runtime::default()).register_uri_scheme_protocol("qgtool",crate::tool_windows::serve).register_uri_scheme_protocol("qgpanel",crate::tool_windows::serve_panel).manage(crate::ink_windows::InkHost::default()).manage(crate::note_windows::FlushState::default()).manage(State::default()).manage(crate::shortcuts::Host::default()).manage(crate::resource_commands::ResourceHost::default()).setup(move|app|{
  for id in [crate::tool_registry::ToolId::Ink,crate::tool_registry::ToolId::Notes]{
   app.state::<crate::tool_windows::Runtime>().restore(app.handle(),id)?;
  }
  let builder=tauri::WebviewWindowBuilder::new(app,"main",tauri::WebviewUrl::App(if diagnostic_mode()=="static-webview"{"diagnostic-static.html"}else{"board.html"}.into())).title("QuickGen");let builder=if let Some(root)=crate::runtime_paths::isolated(){builder.data_directory(root.join("webview"))}else{builder};builder.transparent(true).decorations(false).shadow(false).resizable(false).always_on_top(true).skip_taskbar(true).visible(false).build()?;
  quickgen_desktop::overlay_window::install(app.get_webview_window("main").ok_or("No main")?.hwnd()?)?;
  setup_tray(app)?;
+ crate::updates::start(app.handle());
  display(app.handle())?;
  let handle=app.handle().clone();let(tx,rx)=std::sync::mpsc::sync_channel(1);
  std::thread::spawn(move||{let mut keys=crate::shortcuts::Worker::new(&handle);let _=tx.send(Ok::<(),String>(()));let mut tick=0;let mut ignored=false;let mut last_hover=None;
@@ -320,6 +338,7 @@ pub fn run(){let context=tauri::tauri_build_context!();let stop=Arc::new(AtomicB
   crate::resource_commands::migration_verify,
   crate::resource_commands::migration_prepare,
   crate::resource_commands::resource_read,
+  crate::updates::updates_read,crate::updates::updates_check,crate::updates::updates_restart,crate::updates::updates_preference,crate::updates::updates_save_failed,
   board_subscribe,
   board_view,
   board_diagnostic,

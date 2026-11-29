@@ -335,3 +335,12 @@ fn write_dir(dir:&std::path::Path,mut config:Value)->Result<(),String>{
   fs::remove_dir(dir.join("config.tmp")).unwrap();assert!(add_ability_dir(&dir,ability).unwrap());assert_eq!(read_dir(&dir).unwrap()["abilities"].as_array().unwrap().len(),3);
  }
 }
+
+
+pub(crate) fn save_update_preference(app:&tauri::AppHandle,expected:bool,value:bool)->Result<(),String>{
+ let _guard=LOCK.lock().map_err(|e|e.to_string())?;
+ let dir=directory(app)?;let mut config=read_dir(&dir)?;
+ let current=config.get("automaticUpdates").and_then(|v|v.as_bool()).unwrap_or(true);
+ if current!=expected{return Err("更新偏好已变化，请刷新后再修改".into())}
+ config["automaticUpdates"]=serde_json::json!(value);write_dir(&dir,config)
+}

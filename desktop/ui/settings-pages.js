@@ -1,7 +1,7 @@
 'use strict';
 window.quickgenSettingsPages={
  home(){return {title:'设置',mount:async ctx=>{
-  for(const [id,title,page] of [['tools','工具',window.quickgenToolSettings.page()],['shortcuts','快捷键',window.quickgenShortcutSettings.page()],['connections','模型连接',this.connections()],['budget','调用额度',this.budget()],['storage','存储与恢复',this.storage()]]){
+  for(const [id,title,page] of [['updates','版本与更新',window.quickgenUpdateSettings.page()],['tools','工具',window.quickgenToolSettings.page()],['shortcuts','快捷键',window.quickgenShortcutSettings.page()],['connections','模型连接',this.connections()],['budget','调用额度',this.budget()],['storage','存储与恢复',this.storage()]]){
    const button=document.createElement('button');button.id='settings-'+id;button.className='settings-entry';button.textContent=title;button.onclick=()=>ctx.push(page);ctx.root.append(button);
   }
  }};},

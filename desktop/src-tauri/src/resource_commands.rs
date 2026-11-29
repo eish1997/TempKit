@@ -8,7 +8,7 @@ use base64::Engine;
 type Reply=Result<serde_json::Value,String>;
 enum Operation {ImageBudget(Option<u64>),ImageStorage(String),
 #[cfg(feature="desktop-diagnostics")] GenerationTest(String),
-ReadImageBinding(quickgen_desktop::contracts::CapabilityRef),UnbindImagePreset(String,serde_json::Value),BindImagePreset(String,String,quickgen_desktop::image_protocol::ImageEditPolicy,quickgen_desktop::contracts::Parameters,serde_json::Value),ImageStart(String),ImageShutdown,ImageRetrySave(String,u32,u64),GatewayProbe(String,mpsc::Sender<Result<(quickgen_desktop::gateway_profiles::GatewayProfile,quickgen_desktop::credential_vault::Secret,String),String>>),GatewayProbeCheck(String,String,Option<Vec<String>>),GatewayList,GatewayConfigure(quickgen_desktop::gateway_profiles::GatewayProfile,quickgen_desktop::credential_vault::Secret),GatewayRotate(String,String,String,quickgen_desktop::credential_vault::Secret),GatewayRevoke(String),CopyRead(String,mpsc::Sender<Result<(String,Vec<u8>),String>>),PrepareDrag(String,mpsc::Sender<Result<quickgen_desktop::drag_exports::DragCopy,String>>),Notes,NoteCreate([f64;4],String),NoteGet(String,bool),NotePatch(String,quickgen_desktop::notes::NotePatch),
+ReadImageBinding(quickgen_desktop::contracts::CapabilityRef),UnbindImagePreset(String,serde_json::Value),BindImagePreset(String,String,quickgen_desktop::image_protocol::ImageEditPolicy,quickgen_desktop::contracts::Parameters,serde_json::Value),ImageStart(String),ImageShutdown,ImageResume,ImageRetrySave(String,u32,u64),GatewayProbe(String,mpsc::Sender<Result<(quickgen_desktop::gateway_profiles::GatewayProfile,quickgen_desktop::credential_vault::Secret,String),String>>),GatewayProbeCheck(String,String,Option<Vec<String>>),GatewayList,GatewayConfigure(quickgen_desktop::gateway_profiles::GatewayProfile,quickgen_desktop::credential_vault::Secret),GatewayRotate(String,String,String,quickgen_desktop::credential_vault::Secret),GatewayRevoke(String),CopyRead(String,mpsc::Sender<Result<(String,Vec<u8>),String>>),PrepareDrag(String,mpsc::Sender<Result<quickgen_desktop::drag_exports::DragCopy,String>>),Notes,NoteCreate([f64;4],String),NoteGet(String,bool),NotePatch(String,quickgen_desktop::notes::NotePatch),
 #[cfg(feature="desktop-diagnostics")] ReviewFault(bool),
 #[cfg(feature="desktop-diagnostics")] NotesFault(String,String,bool),
 Read(String),ReadExternal(String),Import(String,String),Prepare(serde_json::Value),Verify(String),Activate(serde_json::Value),Storage,Export,Submit(Vec<quickgen_desktop::tasks::MockSubmission>),Control(quickgen_desktop::tasks::TaskControl),Feed(Option<u64>),Tasks,Scene,SaveScene(u64,serde_json::Value),Place(quickgen_desktop::scenes::OutputPlacement)}
@@ -19,7 +19,7 @@ impl Operation {
   match self {
    Self::ImageBudget(..)=>"image_budget",Self::ImageStorage(..)=>"image_storage",Self::GenerationTest(..)=>"fixture",
    Self::ReadImageBinding(..)=>"binding_read",Self::UnbindImagePreset(..)=>"binding_remove",Self::BindImagePreset(..)=>"binding_save",
-   Self::ImageStart(..)=>"image_start",Self::ImageShutdown=>"image_shutdown",Self::ImageRetrySave(..)=>"image_retry_save",
+   Self::ImageStart(..)=>"image_start",Self::ImageShutdown=>"image_shutdown",Self::ImageResume=>"image_resume",Self::ImageRetrySave(..)=>"image_retry_save",
    Self::GatewayProbe(..)=>"gateway_probe",Self::GatewayProbeCheck(..)=>"gateway_probe_check",Self::GatewayList=>"gateway_list",
    Self::GatewayConfigure(..)=>"gateway_configure",Self::GatewayRotate(..)=>"gateway_rotate",Self::GatewayRevoke(..)=>"gateway_revoke",
    Self::CopyRead(..)=>"copy_read",Self::PrepareDrag(..)=>"drag_prepare",Self::Notes=>"notes_list",Self::NoteCreate(..)=>"note_create",
@@ -137,6 +137,7 @@ async fn dispatch(window:tauri::WebviewWindow,operation:Operation)->Reply {
                             Operation::ImageStart(id)=>if image_shutdown{Err("Image execution is shutting down".into())}else{image_worker.start(service,&id).map(|_|serde_json::json!(null))},
                             Operation::ImageRetrySave(id,attempt,version)=>image_worker.retry_task_save(service,&id,attempt,version).and_then(|task|serde_json::to_value(task).map_err(|e|e.to_string())),
                             Operation::ImageShutdown=>image_worker.check_shutdown(service).map(|_|{image_shutdown=true;serde_json::json!(null)}),
+                            Operation::ImageResume=>{image_shutdown=false;Ok(serde_json::json!(null))},
                             Operation::GatewayProbe(id,reply)=>{
                              let result=(||{let secret=service.gateway_secret(&id)?;let connection=service.gateway_connections()?.into_iter().find(|c|c.id==id).ok_or("connection not found")?;Ok((service.gateway_profile(&connection.profile_id)?,secret,connection.credential_ref.ok_or("credential missing")?))})();
                              reply.send(result).map(|_|serde_json::json!(null)).map_err(|_|"connection requester closed".into())
@@ -498,3 +499,5 @@ pub async fn image_storage(window:tauri::WebviewWindow,action:String)->Reply{
  if !matches!(window.label(),"main"|"manager"){return Err("main or manager only".into())}
  dispatch(window,Operation::ImageStorage(action)).await
 }
+
+pub(crate) async fn image_resume(window:tauri::WebviewWindow)->Reply{dispatch(window,Operation::ImageResume).await}

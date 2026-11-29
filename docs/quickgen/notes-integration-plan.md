@@ -1136,3 +1136,19 @@ powershell -NoProfile -File scripts/notes-candidate.ps1 -Action build
 日常旧6B3A/PID49984正常退出0，WebView释放后旧程序及522个数据文件核验备份。升级新宿主后通过同一已测manager接口停用/安装/启用画笔，原enabled/entryVisible/order保持；临时更新会话再次正常退出，检查端口关闭，最终无检查端口的日常 **PID10504/30B0FB3822F5** 已启动、主窗可见。production-audit.json确认配置只改变画笔版本/哈希/修订，其余配置完整相同。备份 **desktop/evidence/tool-plugins/arke/daily-34bbc26be1794c859cd568ea48a1066f**，旧包和旧程序保留；回退须恢复该旧程序及备份内旧工具配置/包，不能让旧宿主读取未批准的1.0.5配置。未迁移业务数据、调用模型或提交推送。
 
 交付身份与证据见 **desktop/evidence/notes-rich-migration/ink-viewport/delivery-result.json**。下一步仅用户用实际鼠标确认滚轮线宽、空格拖动与缩放手感；混合DPI/多显示器物理矩阵待验收，不重复要求测试无关功能。
+
+### 2026-11-29 连续线宽控件（执行中）
+用户要求以左细右粗的楔形调节条替换三档按钮，与滚轮1–32线宽同步。改动限宿主工具栏呈现，沿用原插件、ink_style保存及会话订阅，不改笔迹与视图。验证点：拖动/键盘提交、滚轮回显、取消与卸载、窄面板/亮暗外观；独立构建、正常备份退出并重启。当前日常30B0FB3822F5/PID30916，design已有修改保留。
+
+线宽条验证过程：UI定向4项通过。首次实际窗口点击失败由测试面板收起导致（native-34441d、native-a86032）；展开入口后点击32、方向键31及宿主同步通过（native-464a4d），无放宽断言。新增拖动反例native-e4ad5e：拖到中点仍保存1，改用显式指针捕获及位置映射，取消/失焦恢复宿主值、松手提交，键盘保留原range语义。首次候选A2B4647BE5C3保留，不提升。辅助脚本曾调用不可见闭包函数，失败native-9c84c6保留，已使用已有展开按钮修正。Node沙箱spawn EPERM/不支持test-isolation参数的环境失败不算产品测试通过，原有效命令提升后通过。
+
+### 2026-11-29 连续线宽控件已交付（最新检查点）
+已将三档按钮替换为左细右粗的连续楔形条（1–32）：点击/拖动松手提交、方向键微调，滚轮与宿主订阅实时回显；取消/失焦恢复已保存值。仅修改宿主tool-choice-bar.js及board.css，复用ink_style、会话订阅和原保存屏障；画笔1.0.5、便签与其他包保持不变。
+
+定向4项自动测试通过；最终默认候选在隔离实际窗口native-57203a3a88fa43698d93eda71dbfc348验证拖动中间值、最右32、键盘31、保存、宿主回显和滚轮回显通过；亮暗截图已检查。既有画笔平移/缩放/文字/中键/擦除撤销/放回重载回归通过，正常退出0。physicalInputTest=false；真实用户手感、窄屏与混合DPI仍待验收。旧失败和测试修正记录原样保留，无改变门槛。
+
+独立默认构建完成（29项既有警告），250构建输入核对一致。最终候选desktop/dist/width-slider/QuickGen-Windows-candidate-7dbaabc597a4/QuickGen.exe，SHA256 **7DBAABC597A44DBA5410036321B0137F7DC5281BBA96A9080C7EA3CAE92ABAD7**；同名ZIP SHA256 **DE963C38D504053A9BD29DCA2DB800C86F40E6028C1057455991BAE9FE7CE411**。该包为核心候选，沿用已安装且已批准的工具包。
+
+日常30B0/PID30916正常保存退出0，WebView profile释放，旧exe及540数据文件备份核验，位置desktop/evidence/tool-plugins/arke/daily-6597006cbf6c4a0497c8cca0e97e3922。已更新既有日常入口并启动7DBA/PID31692，主窗可见；没有工具包升级或业务迁移。证据汇总desktop/evidence/notes-rich-migration/width-slider；重启身份见备份目录restart-result.json。回退先正常退出再恢复该目录旧exe，原包与数据保留，不需覆盖数据。源码未提交推送。
+
+下一步用户仅查看线宽条观感及拖动手感。此前“刚启动快捷键无响应、打开画板后恢复”仍为独立未定位问题，本次未声明修复。

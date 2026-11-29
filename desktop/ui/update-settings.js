@@ -1,0 +1,27 @@
+'use strict';
+window.quickgenUpdateSettings={page(){return {title:'版本与更新',mount:async ctx=>{
+ const version=document.createElement('strong'),status=document.createElement('p'),notes=document.createElement('p'),warning=document.createElement('p');
+ status.setAttribute('role','status');notes.style.whiteSpace='pre-wrap';
+ const label=document.createElement('label'),automatic=document.createElement('input');label.className='settings-check';automatic.type='checkbox';label.append(automatic,'后台检查并下载更新');
+ const check=document.createElement('button'),restart=document.createElement('button');check.textContent='检查更新';restart.textContent='重启更新';
+ const actions=document.createElement('div');actions.className='actions';actions.append(check,restart);ctx.root.append(version,status,notes,label,actions,warning);
+ let disposed=false,state=null,busy=false,sequence=0,readError=null,actionError=null;
+ const fail=(error,action=false)=>{if(disposed)return;if(action)actionError=String(error);else readError=String(error);ctx.fail(error);};
+ const clear=action=>{const error=action?actionError:readError;if(error)ctx.clearError?.(error);if(action)actionError=null;else readError=null;};
+ const paint=s=>{state=s;version.textContent='QuickGen '+s.currentVersion;
+  const phases={idle:'尚未检查更新',checking:'正在检查更新…',current:'当前已是最新版本',downloading:'正在下载 '+(s.version||'')+'…',ready:'新版本 '+(s.version||'')+' 已下载',saving:'正在保存并备份，准备更新…',installing:'正在启动安装程序…',error:'更新未完成，可重试'};
+  status.textContent=(phases[s.phase]||s.phase)+(s.error?'\n'+s.error:'');
+  if(s.phase==='downloading'&&s.total)status.textContent+=' '+Math.min(100,Math.round(100*s.bytes/s.total))+'%';
+  notes.textContent=s.notes||'';automatic.checked=s.automatic;automatic.disabled=busy;
+  check.disabled=busy||!s.installed||['checking','downloading','saving','installing'].includes(s.phase);
+  check.textContent=s.phase==='error'?'重试检查':'检查更新';
+  restart.hidden=s.phase!=='ready';restart.disabled=busy;
+  warning.textContent=!s.installed?'当前为便携或隔离运行，安装版启用自动更新。':s.hasInk?'重启会清空当前临时画笔内容。便签和画板会先保存。':'';
+ };
+ const read=async()=>{if(disposed)return;const id=++sequence;try{const s=await ctx.invoke('updates_read');if(!disposed&&id===sequence){clear(false);paint(s);}}catch(error){if(id===sequence)fail(error);}};
+ const action=async(command,args)=>{if(disposed||busy)return;busy=true;if(state)paint(state);try{await ctx.invoke(command,args);if(!disposed)clear(true);}catch(error){fail(error,true);}finally{busy=false;await read();}};
+ automatic.onchange=()=>{if(!state||busy)return;const value=automatic.checked;return action('updates_preference',{expected:state.automatic,automatic:value});};
+ check.onclick=()=>{if(!check.disabled)return action('updates_check');};
+ restart.onclick=()=>{if(!restart.disabled&&!restart.hidden)return action('updates_restart');};
+ const timer=setInterval(read,1000);ctx.onDispose(()=>{disposed=true;++sequence;clearInterval(timer);});await read();
+}};}};

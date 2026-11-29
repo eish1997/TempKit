@@ -5,7 +5,7 @@ root=Path(sys.argv[1]);results=[]
 for r in json.loads((root/'paint-result.json').read_text()):
  a=Image.open(root/(r['name']+'-before.png')).convert('RGB');b=Image.open(root/(r['name']+'-repaint.png')).convert('RGB');diff=ImageChops.difference(a,b)
  boxes=r.get('images',[r['image']]);outside=inside=details=0
- for y in range(250,min(900,a.height)):
+ for y in range(50 if "--full-height" in sys.argv else 250,min(900,a.height)):
   for x in range(50,min(800,a.width)):
    if not max(diff.getpixel((x,y))):continue
    if any(v['left']+v['width']*.15<x<v['right']-v['width']*.15 and v['top']+v['height']*.3<y<v['bottom']-v['height']*.2 for v in boxes):details+=1
