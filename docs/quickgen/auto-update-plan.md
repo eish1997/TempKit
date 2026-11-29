@@ -24,7 +24,7 @@
 | U2 | 后台检查下载及设置状态/重试贯通 | 宿主updates模块、统一设置页 | 签名、重复/迟到、偏好/写入失败已验；真实线上下载随U5 | implemented / 线上待验 |
 | U3 | 点击重启走完整保存屏障才安装 | board_quit_saved、插件/任务退出 | 保存失败恢复/截断包/笔迹提示已验；真实升级及安装失败恢复随U5 | implemented / 端到端待验 |
 | U4 | 发布流程和本机安装版交付 | 发布索引、备份、独立产物 | 默认构建、真实窗口、安装/启动身份、546文件及配置保留 | done |
-| U5 | 已签名线上更新链验收 | 正式Release需明确发布授权 | 旧安装版到新安装版实际升级/失败恢复 | pending/待发布条件 |
+| U5 | 已签名线上更新链验收 | 用户已授权并发布0.1.0正式Release | 公网资产/SHA已验；后续跨版本升级/失败恢复待验 | published / 完整升级待验 |
 
 ## 初始检查点（历史）
 首次确认用户决策时尚未修改实现；当前现场以下文末尾最新检查点为准。
@@ -68,3 +68,11 @@
 - 本机0.2.0/PID5968正常退出0；官方卸载器/S /UPDATE与0.1.0安装器均退出0，未删用户数据。备份`desktop/evidence/auto-update/rebased-c65cad33af3f465dbee5bcab098e01a4/production-before-migration-f0195f9b60b74fe282822e531f100f4e`包含547个逐文件核验副本；安装后所有原文件相等。旧测试exe和卸载器保留于同级备份目录。当前0.1.0/PID25784主窗口已观察，详见rebase-0.1.0.log。
 - 当前准备提交与签名候选一致的源码，保留design草稿；gh所有者认证ADMIN、无既有Release/标签，远端main与本地原HEAD同步。先草稿上传完整资产再公开，公开后验证latest.json和公网安装包SHA。
 - 仍不宣称后续0.1.0→更高版本完整升级通过；本次从未发布测试版重装不是自动升级验收。
+
+
+## 最新交付检查点：0.1.0 已公开发布（2026-11-30）
+- 正式Release：https://github.com/eish1997/TempKit/releases/tag/v0.1.0 。源码提交与v0.1.0标签固定`6464f8e7ceff32409da26a346269467a1d1cc5c7`，main已推送；36个desktop/docs文件包含签名更新、连续笔宽与图片残影修复及回归。个人design草稿和预览图仍未提交。
+- 发布先创建草稿并核对5个资产齐全，再公开并设为latest。资产为安装exe、sig、latest.json、SHA256SUMS.txt、release-identity.json。`published-0.1.0.json`记录publishedAt=2026-11-29T17:12:15Z（北京时间11月30日01:12），不是未公开草稿。发布使用既有eish1997账户，已恢复原活动账户fang1776358081-arch。
+- 公网无需认证下载`releases/latest/download/latest.json`确认version=0.1.0，目标是v0.1.0正式exe，重新下载5,326,942字节安装包的SHA仍为`17343C888FCAC0060875435298BABD56879EAB30920912F6AE8A2AAD14D89391`，独立sig与feed签名相等。证据`desktop/evidence/auto-update/public-0.1.0/verification.json`；公网字节再由官方updater.verify验证，结果记录`public-signature-0.1.0.log`。
+- 本机正式安装版0.1.0/7301F5D176A2，PID25784，旧包和547文件备份保持。此轮切换明确是未发布测试版重装，不当作自动升级成功。
+- 本次“改为0.1.0再发布”已完成。后续仍需在真实更高版本出现时验收后台下载→用户确认→保存→安装→自动重启、安装过程中失败恢复，以及物理操作；不为测试发布伪造版本或擅自再升版本号。
