@@ -1,0 +1,270 @@
+use crate::official_tools::{self, VerifiedPackage, MAX_PACKAGE};
+use crate::tool_registry::{Change, ToolId, ToolRecord};
+use std::{fs, io::{Read, Write}, os::windows::fs::MetadataExt, path::{Path, PathBuf}};
+use std::sync::{Mutex, atomic::{AtomicU64, Ordering}};
+use tauri::{Emitter, Manager};
+
+static INSTALL: Mutex<()> = Mutex::new(());
+static NEXT: AtomicU64 = AtomicU64::new(0);
+
+fn managed_directory(path: &Path, create: bool) -> Result<(), String> {
+    if create {
+        match fs::create_dir(path) {
+            Ok(()) => (),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => (),
+            Err(error) => return Err(error.to_string()),
+        }
+    }
+    let meta = fs::symlink_metadata(path).map_err(|e| e.to_string())?;
+    if !meta.is_dir() || meta.file_attributes() & 0x400 != 0 {
+        return Err("工具目录类型无效".into());
+    }
+    Ok(())
+}
+
+fn version_dir(root: &Path, id: ToolId, hash: &str, create: bool) -> Result<PathBuf, String> {
+    let packages = root.join("tool-packages");
+    managed_directory(&packages, create)?;
+    let tool = packages.join(id.key());
+    managed_directory(&tool, create)?;
+    Ok(tool.join(hash))
+}
+
+fn read_bytes(path: &Path) -> Result<Vec<u8>, String> {
+    managed_directory(path, false)?;
+    let file = path.join("official.qgtool");
+    let meta = fs::symlink_metadata(&file).map_err(|e| e.to_string())?;
+    if !meta.is_file() || meta.file_attributes() & 0x400 != 0 || meta.len() > MAX_PACKAGE as u64 {
+        return Err("工具包文件类型或大小无效".into());
+    }
+    let mut bytes = Vec::new();
+    fs::File::open(file).map_err(|e| e.to_string())?.take(MAX_PACKAGE as u64 + 1)
+        .read_to_end(&mut bytes).map_err(|e| e.to_string())?;
+    Ok(bytes)
+}
+fn read_version(path: &Path) -> Result<VerifiedPackage, String> {
+    let package = official_tools::verify(&read_bytes(path)?)?;
+    if path.file_name().and_then(|s| s.to_str()) != Some(package.info.sha256.as_str()) {
+        return Err("工具版本目录与包身份不符".into());
+    }
+    Ok(package)
+}
+
+pub fn installed(root: &Path, id: ToolId, record: &ToolRecord) -> Result<VerifiedPackage, String> {
+    let version = record.installed_version.as_deref().ok_or("工具未安装")?;
+    let hash = official_tools::approved_digest(id, version)?;
+    if record.installed_sha256.as_ref().is_some_and(|saved|saved!=&hash){return Err("已登记的工具包身份与批准版本不符".into())}
+    read_version(&version_dir(root, id, &hash, false)?)
+}
+
+pub fn recovery_config(app:&tauri::AppHandle)->Result<serde_json::Value,String>{
+    use base64::{engine::general_purpose::STANDARD,Engine};
+    use serde_json::json;
+    let root=crate::runtime_paths::data(app)?;
+    let mut backup=crate::storage::migration_backup(app)?;
+    let mut packages=serde_json::Map::new();
+    for id in [ToolId::Ink,ToolId::Notes]{
+        let record=match crate::tool_registry::record(&backup["config"],id){
+            Ok(record)=>record,
+            Err(error)=>{packages.insert(id.key().into(),json!({"unavailable":error}));continue}
+        };
+        let Some(version)=record.installed_version.as_deref() else{continue};
+        let result=(||{
+            let hash=official_tools::approved_digest(id,version)?;
+            let bytes=read_bytes(&version_dir(&root,id,&hash,false)?)?;
+            let info=official_tools::verify(&bytes)?.info;
+            if info.id!=id||info.sha256!=hash||record.installed_sha256.as_ref().is_some_and(|saved|*saved!=hash){return Err("工具包身份不符".into())}
+            Ok(json!({"version":version,"sha256":hash,"data":STANDARD.encode(bytes)}))
+        })();
+        packages.insert(id.key().into(),result.unwrap_or_else(|e:String|json!({"version":version,"unavailable":e})));
+    }
+    let latest=crate::storage::load_config(app.clone())?;
+    if backup["config"]["toolRegistry"]!=latest["toolRegistry"]{return Err("导出期间工具配置已改变，请重试".into())}
+    backup["officialPackages"]=packages.into();Ok(backup)
+}
+
+fn install(root: &Path, bytes: &[u8], expected: u64) -> Result<ToolRecord, String> {
+    let verified = official_tools::verify(bytes)?;
+    let info = &verified.info;
+    let _guard = INSTALL.lock().map_err(|e| e.to_string())?;
+    let current = crate::storage::tool_record_dir(root, info.id)?;
+    if current.revision != expected { return Err("工具配置已改变，请重新读取".into()); }
+    if current.removal_pending{return Err("请先重试完成卸载".into())}
+    if current.enabled && current.installed_version.as_deref() != Some(&info.version) {
+        return Err("请先停用工具再更新".into());
+    }
+    stage(root,bytes,info)?;
+    crate::storage::update_tool_dir(root, info.id, expected, Change::Install(&info.version,&info.sha256))
+}
+
+fn stage(root:&Path,bytes:&[u8],info:&crate::official_tools::PackageInfo)->Result<(),String>{
+    fs::create_dir_all(root).map_err(|e| e.to_string())?;
+    let version = version_dir(root, info.id, &info.sha256, true)?;
+    match fs::symlink_metadata(&version) {
+        Ok(_) => { read_version(&version)?; }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            let stage = version.with_file_name(format!("stage-{}-{}-{}", std::process::id(),
+                std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(|e| e.to_string())?.as_nanos(),
+                NEXT.fetch_add(1, Ordering::Relaxed)));
+            fs::create_dir(&stage).map_err(|e| e.to_string())?;
+            let mut file = fs::OpenOptions::new().write(true).create_new(true)
+                .open(stage.join("official.qgtool")).map_err(|e| e.to_string())?;
+            file.write_all(bytes).and_then(|_| file.sync_all()).map_err(|e| e.to_string())?;
+            drop(file);
+            fs::rename(stage, &version).map_err(|e| e.to_string())?;
+            read_version(&version)?;
+        }
+        Err(error) => return Err(error.to_string()),
+    }
+    Ok(())
+}
+
+pub fn adopt_legacy_copy(root:&Path,first:&Path,second:&Path)->Result<(),String>{
+    fn load(path:&Path)->Result<(Vec<u8>,crate::official_tools::PackageInfo),String>{
+        let mut bytes=Vec::new();
+        fs::File::open(path).map_err(|e|e.to_string())?.take(MAX_PACKAGE as u64+1).read_to_end(&mut bytes).map_err(|e|e.to_string())?;
+        let info=official_tools::verify(&bytes)?.info;
+        Ok((bytes,info))
+    }
+    let (a,one)=load(first)?;let (b,two)=load(second)?;
+    if one.id==two.id{return Err("需要各一份已批准的便签与画笔工具包".into())}
+    let _store=quickgen_desktop::resources::lock_existing_store(&root.join("resource-store"))?;
+    let _guard=INSTALL.lock().map_err(|e|e.to_string())?;
+    for (bytes,info) in [(&a,&one),(&b,&two)]{stage(root,bytes,info)?;}
+    crate::storage::adopt_legacy_tools(root,&[one,two])
+}
+
+#[tauri::command]
+pub async fn tools_install_package(window: tauri::WebviewWindow, bytes: Vec<u8>, expected_revision: u64) -> Result<ToolRecord, String> {
+    if window.label() != "manager" { return Err("仅设置可以安装工具".into()); }
+    let app = window.app_handle().clone();
+    let root = crate::runtime_paths::data(&app)?;
+    let record = tauri::async_runtime::spawn_blocking(move || install(&root, &bytes, expected_revision))
+        .await.map_err(|e| e.to_string())??;
+    app.emit("config-changed", "toolRegistry").map_err(|e| e.to_string())?;
+    Ok(record)
+}
+
+#[tauri::command]
+pub async fn tools_uninstall(window:tauri::WebviewWindow,id:ToolId,expected_revision:u64)->Result<ToolRecord,String>{
+    if window.label()!="manager"{return Err("仅设置可以卸载工具".into())}
+    let app=window.app_handle().clone();
+    let root=crate::runtime_paths::data(&app)?;
+    let result=tauri::async_runtime::spawn_blocking(move||uninstall(&root,id,expected_revision)).await.map_err(|e|e.to_string())?;
+    let notification=app.emit("config-changed","toolRegistry").map_err(|e|e.to_string());
+    let record=result?;notification?;Ok(record)
+}
+
+fn uninstall(root:&Path,id:ToolId,expected:u64)->Result<ToolRecord,String>{
+    if id==ToolId::Arke{return Err("外部工具请使用移除入口；程序与数据保留".into())}
+    let _operation=INSTALL.lock().map_err(|e|e.to_string())?;
+    let record=crate::storage::update_tool_dir(root,id,expected,Change::BeginRemoval)?;
+    let hash=match record.installed_sha256{
+        Some(hash)=>hash,
+        None=>official_tools::approved_digest(id,record.installed_version.as_deref().ok_or("工具未安装")?)?
+    };
+    let mut dir=root.to_owned();
+    for segment in ["tool-packages",id.key()]{
+        dir.push(segment);
+        match fs::symlink_metadata(&dir){
+            Ok(_)=>managed_directory(&dir,false)?,
+            Err(e) if e.kind()==std::io::ErrorKind::NotFound=>return crate::storage::update_tool_dir(root,id,record.revision,Change::FinishRemoval),
+            Err(e)=>return Err(e.to_string())
+        }
+    }
+    let dir=dir.join(hash);
+    match fs::symlink_metadata(&dir){
+        Ok(_)=>{
+            managed_directory(&dir,false)?;
+            let file=dir.join("official.qgtool");
+            match fs::symlink_metadata(&file){
+                Ok(meta) if meta.is_file() && meta.file_attributes() & 0x400 == 0=>fs::remove_file(file).map_err(|e|e.to_string())?,
+                Ok(_)=>return Err("工具包路径类型无效".into()),
+                Err(e) if e.kind()==std::io::ErrorKind::NotFound=>(),
+                Err(e)=>return Err(e.to_string())
+            }
+            fs::remove_dir(dir).map_err(|e|e.to_string())?;
+        }
+        Err(e) if e.kind()==std::io::ErrorKind::NotFound=>(),
+        Err(e)=>return Err(e.to_string())
+    }
+    crate::storage::update_tool_dir(root,id,record.revision,Change::FinishRemoval)
+}
+
+#[tauri::command]
+pub async fn tools_set_enabled(window: tauri::WebviewWindow, id: ToolId, enabled: bool,
+    expected_revision: u64, clear_revision: Option<u64>) -> Result<ToolRecord,String> {
+    if window.label() != "manager" {return Err("仅设置可以启停工具".into())}
+    let app=window.app_handle().clone();
+    let root=crate::runtime_paths::data(&app)?;
+    let work_app=app.clone();
+    let result=tauri::async_runtime::spawn_blocking(move || {
+        let _operation=INSTALL.lock().map_err(|e|e.to_string())?;
+        let current=crate::storage::tool_record_dir(&root,id)?;
+        if current.revision!=expected_revision{return Err("工具配置已改变，请重新读取".into())}
+        if id==ToolId::Arke{return crate::external_tools::set_enabled(&root,expected_revision,enabled)}
+        if !enabled{return match id {
+            ToolId::Arke=>unreachable!(),
+            ToolId::Ink=>crate::ink_windows::disable_plugin(&work_app,&root,expected_revision,clear_revision),
+            ToolId::Notes=>crate::note_windows::disable_plugin(&work_app,&root,expected_revision)
+        }}
+        let package=installed(&root,id,&current)?;
+        let record=crate::storage::update_tool_dir(&root,id,expected_revision,Change::Enabled(true))?;
+        work_app.state::<crate::tool_windows::Runtime>().activate(package)?;
+        Ok(record)
+    }).await.map_err(|e|e.to_string())?;
+    app.emit("config-changed","toolRegistry").map_err(|e|e.to_string())?;
+    result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn package_activation_failure_retains_only_an_inactive_verified_version() {
+        let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let root = std::env::temp_dir().join(format!("quickgen-install-{}-{nonce}", std::process::id()));
+        let catalog = root.join("source");
+        let generator = Path::new(env!("CARGO_MANIFEST_DIR")).join("../scripts/build-official-tools.mjs");
+        assert!(std::process::Command::new("node").arg(generator).arg(&catalog).status().unwrap().success());
+        let path = fs::read_dir(catalog).unwrap().map(|entry| entry.unwrap().path())
+            .find(|p| p.file_name().unwrap().to_str().unwrap().starts_with("ink-")).unwrap();
+        let bytes = fs::read(path).unwrap();
+        let data = root.join("isolated");
+        fs::create_dir(&data).unwrap();
+        let fresh = crate::storage::tool_record_dir(&data, ToolId::Ink).unwrap();
+        assert!(install(&data, b"invalid", 0).is_err());
+        assert!(install(&data, &bytes, 1).is_err());
+        assert!(!data.join("tool-packages").exists());
+        fs::create_dir(data.join("config.tmp")).unwrap();
+        assert!(install(&data, &bytes, 0).is_err());
+        assert_eq!(crate::storage::tool_record_dir(&data, ToolId::Ink).unwrap(), fresh);
+        assert!(installed(&data, ToolId::Ink, &fresh).is_err());
+        fs::remove_dir(data.join("config.tmp")).unwrap();
+        let saved = install(&data, &bytes, 0).unwrap();
+        assert_eq!(saved.revision, 1);
+        assert!(!saved.enabled);
+        assert_eq!(install(&data, &bytes, 1).unwrap(), saved);
+        assert!(install(&data, &bytes, 0).is_err());
+        let bundle = installed(&data, ToolId::Ink, &saved).unwrap();
+        let path = version_dir(&data, ToolId::Ink, &bundle.info.sha256, false).unwrap().join("official.qgtool");
+        fs::write(path, b"corrupt").unwrap();
+        assert!(installed(&data, ToolId::Ink, &saved).is_err());
+        let dir=version_dir(&data,ToolId::Ink,&bundle.info.sha256,false).unwrap();
+        let unrelated=dir.join("retained-test-file");
+        fs::write(&unrelated,b"retained").unwrap();
+        assert!(uninstall(&data,ToolId::Ink,saved.revision).is_err());
+        let pending=crate::storage::tool_record_dir(&data,ToolId::Ink).unwrap();
+        assert!(pending.removal_pending && !pending.enabled);
+        assert_eq!(fs::read(&unrelated).unwrap(),b"retained");
+        assert!(install(&data,&bytes,pending.revision).is_err());
+        fs::remove_file(unrelated).unwrap();
+        let removed=uninstall(&data,ToolId::Ink,pending.revision).unwrap();
+        assert!(removed.installed_version.is_none()&&!removed.removal_pending);
+        assert!(!dir.exists());
+        let restored=install(&data,&bytes,removed.revision).unwrap();
+        assert!(!restored.enabled);
+        assert!(installed(&data,ToolId::Ink,&restored).is_ok());
+    }
+}

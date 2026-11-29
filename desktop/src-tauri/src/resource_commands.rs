@@ -173,7 +173,7 @@ async fn dispatch(window:tauri::WebviewWindow,operation:Operation)->Reply {
                             }),
                             Operation::Verify(id)=>service.copy_migration(&id).and_then(|_|service.verify_migration(&id)),
                             Operation::Storage=>service.active_scene().map(|scene|serde_json::json!({"scene":scene,"activationAllowed":true,"isolated":crate::runtime_paths::isolated().is_some()})),
-                            Operation::Export=>crate::storage::migration_backup(&app).and_then(|config|service.export_recovery(config)),
+                            Operation::Export=>crate::tool_install::recovery_config(&app).and_then(|config|service.export_recovery(config)),
                             Operation::Activate(mut snapshot)=>crate::storage::migration_backup(&app).and_then(|backup|{
                                 snapshot.as_object_mut().ok_or("scene must be an object")?.insert("configBackup".into(),backup);
                                 let id=service.prepare_migration(snapshot)?;service.copy_migration(&id)?;service.activate_migration(&id)
@@ -350,7 +350,7 @@ pub async fn note_patch(window:tauri::WebviewWindow,id:String,patch:quickgen_des
 
 #[tauri::command]
 pub async fn notes_test_fault(window:tauri::WebviewWindow,id:String,stage:String,enabled:bool)->Reply{
- if window.label()!="main"||crate::runtime_paths::isolated().is_none()||crate::board::diagnostic_mode()!="notes-fault"{return Err("isolated notes fault diagnostic only".into())}
+ if window.label()!="main"||crate::runtime_paths::isolated().is_none()||!matches!(crate::board::diagnostic_mode(),"notes-fault"|"tool-protocol"){return Err("isolated notes fault diagnostic only".into())}
  note_authorized(window.label(),&id)?;
  #[cfg(feature="desktop-diagnostics")]{dispatch(window,Operation::NotesFault(id,stage,enabled)).await}
  #[cfg(not(feature="desktop-diagnostics"))]{let _=(stage,enabled);Err("diagnostic feature disabled".into())}
@@ -415,11 +415,14 @@ pub async fn gateway_connections(window:tauri::WebviewWindow)->Reply{
  gateway_authorized(window.label())?;dispatch(window,Operation::GatewayList).await
 }
 #[tauri::command]
-pub async fn gateway_configure(window:tauri::WebviewWindow,profile:quickgen_desktop::gateway_profiles::GatewayProfile,token:String)->Reply{
+pub async fn gateway_configure(window:tauri::WebviewWindow,profile:quickgen_desktop::gateway_profiles::GatewayProfile,token:String)->Result<serde_json::Value,GatewayConfigureError>{
  let secret=quickgen_desktop::credential_vault::Secret::from_bytes(token.into_bytes());
- gateway_authorized(window.label())?;
- dispatch(window,Operation::GatewayConfigure(profile,secret)).await
+ gateway_authorized(window.label()).map_err(|message|GatewayConfigureError{code:"not_authorized",message})?;
+ let profile=quickgen_desktop::gateway_connections::prepare_gateway_input(profile,secret.bytes()).map_err(|message|GatewayConfigureError{code:"invalid_input",message})?;
+ dispatch(window,Operation::GatewayConfigure(profile,secret)).await.map_err(|message|GatewayConfigureError{code:"save_unconfirmed",message})
 }
+/// Only pure pre-dispatch rejection is safe to retry as a fresh creation.
+#[derive(serde::Serialize)]pub struct GatewayConfigureError{code:&'static str,message:String}
 #[tauri::command]
 pub async fn gateway_rotate(window:tauri::WebviewWindow,id:String,expected_ref:String,account_id:String,token:String)->Reply{
  let secret=quickgen_desktop::credential_vault::Secret::from_bytes(token.into_bytes());

@@ -1,5 +1,11 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod board;
+mod shortcuts;
+mod tool_registry;
+mod external_tools;
+mod official_tools;
+mod tool_install;
+mod tool_windows;
 mod note_windows;
 mod ink_windows;
 mod ink_occlusion;
@@ -12,6 +18,15 @@ mod runtime_paths;
 mod resource_smoke;
 fn main(){if quickgen_desktop::decode_worker::run_if_requested(){return} if let Err(error)=runtime_paths::initialize(){eprintln!("{error}");std::process::exit(2)}
 let args:Vec<String>=std::env::args().collect();
+if let Some(pos)=args.iter().position(|arg|arg=="--adopt-legacy-tool-copy"){
+ let result=(||{
+  let root=runtime_paths::isolated().ok_or("旧配置演练需要明确的隔离目录")?;
+  if args.len()!=pos+3{return Err("需要两个官方工具包路径".into())}
+  tool_install::adopt_legacy_copy(&root,std::path::Path::new(&args[pos+1]),std::path::Path::new(&args[pos+2]))
+ })();
+ if let Err(error)=result{eprintln!("{error}");std::process::exit(2)}
+ return
+}
 if args.iter().any(|a|a=="--install-image-cost-rule"){
  let result=(||{
   let positions:Vec<_>=args.iter().enumerate().filter(|(_,a)|a.as_str()=="--install-image-cost-rule").map(|(i,_)|i).collect();

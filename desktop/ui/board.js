@@ -1,7 +1,10 @@
 (async()=>{
 const $=id=>document.getElementById(id),icon=name=>quickgenIcons[name]||quickgenIcons['plus'];
 document.querySelectorAll('[data-icon]').forEach(el=>el.innerHTML=icon(el.dataset.icon));
-const invoke=window.__TAURI__.core.invoke;
+const rawInvoke=window.__TAURI__.core.invoke;
+let notesBinding=null;
+const invoke=(command,args)=>notesBinding&&/^(note_|notes_)/.test(command)
+ ? rawInvoke(command,{...args,toolGeneration:notesBinding.generation}):rawInvoke(command,args);
 const initialConfig=await invoke('load_config');
 const diagnostic=await invoke('board_diagnostic').catch(()=> '');
 if(diagnostic){const timing=document.createElement('script');timing.src='diagnostic-timing.js';document.head.append(timing)}
@@ -9,15 +12,15 @@ const presets=[['clay','白模转写实'],['material','材质替换'],['characte
 const src=id=>'covers/'+id+'.svg';
 const items=[];
 let open=false,pinned=false,placed=false,scale=1,tx=0,ty=0,selected=null,gesture=null,noticeTimer,ghost=null,nextId=1;
-let passthrough=false,outboundDragging=false;
+let passthrough=false,outboundDragging=false;let boardBackground="gray",shortcutBusy=false;
 let desktopPeekIds=new Set();
 let storageReady=false,storageError=null,saveTimer;
 let durable=false,lastLocalScene=null,saveChain=Promise.resolve(),taskSyncBusy=false;
 let renderedImageWork='null';
 let noteBarrier=false;let quitting=false;let inkTools=null;const pendingBoardWork=new Set();
 function trackBoardWork(work){pendingBoardWork.add(work);work.finally(()=>pendingBoardWork.delete(work)).catch(()=>{});return work;}
-const sceneClient=new quickgenDurable.SceneClient(invoke),taskMirror=new quickgenDurable.TaskMirror(invoke),resourceImages=new Map(),placedTaskOutputs=new Set();
-async function imageSource(id){if(resourceImages.has(id))return resourceImages.get(id);const {data}=await invoke('resource_read',{id});resourceImages.set(id,data);return data;}
+const sceneClient=new quickgenDurable.SceneClient(invoke),taskMirror=new quickgenDurable.TaskMirror(invoke),resourceImages=new Map(),resourceDimensions=new Map(),placedTaskOutputs=new Set();
+async function imageSource(id){if(resourceImages.has(id))return resourceImages.get(id);const {data,record}=await invoke('resource_read',{id});resourceImages.set(id,data);resourceDimensions.set(id,record.resource.media);return data;}
 function durableSnapshot(){const state=snapshotScene();state.resourceSchemaVersion=1;state.revision=sceneClient.current?.revision||0;for(const item of state.items)delete item.src;for(const job of state.jobs)delete job.input.src;return state;}
 function persistDurable(){
  const captured=durableSnapshot();
@@ -90,7 +93,7 @@ const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches;
 let stackHovered=null,suppressStackClick=false;
 let panelLayout,panelMotion,externalDragging=false,blurTimer;
 const dropGate=quickgenBoardMotion.createGate();
-let nativeTimer,nativeBusy=false,nativeDirty=false,managerOpening=false;
+let nativeTimer,nativeBusy=false,nativeDirty=false,nativeWaiters=[],managerOpening=false;
 const cards=new Map();
 function renderCards(abilities){cards.clear();$('abilities').replaceChildren();for(const ability of abilities){const card=document.createElement('div'),img=document.createElement('img'),label=document.createElement('span');card.className='ability';card.dataset.preset=ability.id;card.setAttribute('aria-label',ability.name+'：拖入图片执行');img.src=ability.cover||src(presets.some(p=>p[0]===ability.id)?ability.id:'clay');img.alt='';label.textContent=ability.name;card.append(img,label);card.tabIndex=0;
  const modelMenu=()=>{if(card.querySelector('.preset-model-menu'))return;const action=document.createElement('button');action.className='preset-model-menu';action.textContent='模型设置';action.onpointerdown=e=>{e.preventDefault();e.stopPropagation();};action.onclick=e=>{e.stopPropagation();action.remove();card.focus();manager('binding',ability.id);};action.onkeydown=e=>{if(e.key==='Escape'){e.stopPropagation();action.remove();card.focus();}};card.append(action);action.focus();};
@@ -118,22 +121,25 @@ function renderHint(row){
 }
 function positionHint(){
  const el=$('panel-hint'),tools=$('ink-tools'),visibility=$('dock').hidden||panelMotion?.active?'hidden':'visible';el.style.visibility=visibility;tools.style.visibility=visibility;
- let panel=$('panel').getBoundingClientRect();el.style.width=Math.min(panel.width,innerWidth)+'px';tools.style.width=Math.min(Math.max(panel.width,252),innerWidth)+'px';const toolHeight=tools.hidden?0:tools.offsetHeight+6;
+ let panel=$('panel').getBoundingClientRect();el.style.width=Math.min(panel.width,innerWidth)+'px';tools.style.width=Math.min(Math.max(panel.width,316),innerWidth)+'px';const toolHeight=tools.hidden?0:tools.offsetHeight+6;
  panelLayout?.setBottomInset(toolHeight+(el.hidden?0:el.offsetHeight+6));panel=$('panel').getBoundingClientRect();
  tools.style.left=Math.max(0,Math.min(panel.left,innerWidth-tools.offsetWidth))+'px';tools.style.top=Math.max(0,Math.min(panel.bottom+6,innerHeight-tools.offsetHeight))+'px';
  el.style.left=Math.max(0,Math.min(panel.left,innerWidth-el.offsetWidth))+'px';el.style.top=Math.max(0,Math.min(panel.bottom+toolHeight+6,innerHeight-el.offsetHeight))+'px';
 }
 function offerUndo(note){
+ const binding=notesBinding;
  const restore=()=>{
-  if(quitting||noteBarrier)return;
-  trackBoardWork((async()=>{try{if(notesMode.active){await switchNotes(false);if(notesMode.active)return;}await mutateNote(invoke('note_restore',{id:note.id}));hints.clear('undo:'+note.id);hints.clear('restore:'+note.id)}catch(error){hints.set('restore:'+note.id,{priority:40,text:'撤销未完成：'+error,actionText:'重试',action:restore});}})());
+  if(quitting||noteBarrier||!binding||notesBinding!==binding)return;
+  trackBoardWork((async()=>{try{if(notesMode.active){await switchNotes(false);if(notesMode.active)return;}await mutateNote(binding.invoke('note_restore',{id:note.id}));hints.clear('undo:'+note.id);hints.clear('restore:'+note.id)}catch(error){if(notesBinding!==binding)return;binding.hints.add('restore:'+note.id);hints.set('restore:'+note.id,{priority:40,text:'撤销未完成：'+error,actionText:'重试',action:restore});}})());
  };
+ notesBinding?.hints.add('undo:'+note.id);
  hints.set('undo:'+note.id,{priority:30,text:'便签已删除',actionText:'撤销',dismissible:true,action:restore});
 }
 function notice(text){clearTimeout(noticeTimer);$('notice').textContent=text;$('notice').hidden=false;noticeTimer=setTimeout(()=>$('notice').hidden=true,2400)}
 function camera(){saveSoon(); $('world').style.transform=`translate(${tx}px,${ty}px) scale(${scale})`;$('zoom-value').textContent=Math.round(scale*100)+'%';$('zoom-out').disabled=scale<=.35;$('zoom-in').disabled=scale>=2.5 }
 function zoom(next,x=innerWidth/2,y=innerHeight/2){next=Math.max(.35,Math.min(2.5,next));tx=x-(x-tx)*next/scale;ty=y-(y-ty)*next/scale;scale=next;camera()}
-function arrange(){const r=$('dock').getBoundingClientRect(),cols=r.left>440?2:1;scale=innerWidth<700?.72:1;tx=0;ty=0;const w=180*scale,h=160*scale,gap=18*scale;const startX=Math.max(16,r.left>440?r.left-80-cols*w-(cols-1)*gap:r.right+72),startY=Math.max(78,r.top-24);items.forEach((item,i)=>{item.x=(startX+(i%cols)*(w+gap))/scale;item.y=(startY+Math.floor(i/cols)*h)/scale});placed=true;renderImages();camera()}
+function imageSize(item){return quickgenBoardImageLayout.size(resourceDimensions.get(item.resourceId),item.displayScale||1);}
+function arrange(){const r=$('dock').getBoundingClientRect(),columns=r.left>440?2:1;scale=innerWidth<700?.72:1;tx=0;ty=0;const maxWidth=Math.max(180,...items.map(item=>imageSize(item).width));const x=Math.max(16,r.left>440?r.left-80-columns*(maxWidth+18)*scale:r.right+72)/scale,y=Math.max(78,r.top-24)/scale;quickgenBoardImageLayout.arrange(items,imageSize,{x,y,columns});placed=true;renderImages();camera();}
 function renderStack(){saveSoon(); $('stack-pictures').replaceChildren();items.slice(-4).forEach((item,index,visible)=>{const img=document.createElement('img');img.className='stack-picture';const offset=index-(visible.length-1)/2;img.dataset.image=item.id;img.draggable=false;img.style.setProperty('--order',index);img.style.setProperty('--x',offset*Math.min(22,100/Math.max(1,visible.length-1))+'px');img.style.setProperty('--y',Math.abs(offset)*3-5+'px');img.style.setProperty('--angle',offset*8+'deg');img.src=item.src;img.alt='';$('stack-pictures').append(img)});$('stack').classList.toggle('empty',!items.length);$('stack').setAttribute('aria-label','打开图片画板，'+items.length+'张图片') }
 function hoverStack(e){
  if(gesture)return;const pictures=[...$('stack-pictures').children];if(!pictures.length)return;
@@ -144,7 +150,7 @@ function hoverStack(e){
 $('stack').onpointermove=hoverStack;
 $('stack').onpointerleave=()=>{if(gesture?.source==='stack')return;stackHovered=null;document.querySelectorAll('.stack-picture').forEach(n=>n.classList.remove('lifted'))};
 $('stack').onpointerdown=e=>{if(e.button!==0)return;hoverStack(e);const item=items.find(i=>i.id===stackHovered);if(!item)return;if(!placed)arrange();startDrag(e,item,$('stack'),'stack')};
-function renderImages(){ $('world').replaceChildren();items.forEach(item=>{const el=document.createElement('div');el.className='board-image'+(item.result?' simulated-result':'');el.tabIndex=0;el.title='按住 Ctrl 拖出到文件夹（复制图片）';el.dataset.image=item.id;el.setAttribute('aria-label',item.name+'，可拖动到能力卡片');el.style.left=item.x+'px';el.style.top=item.y+'px';const figure=document.createElement('figure'),img=document.createElement('img'),caption=document.createElement('figcaption'),remove=document.createElement('button');img.src=item.src;img.alt=item.name;img.draggable=false;caption.textContent=item.name;remove.className='remove';remove.setAttribute('aria-label','移除'+item.name);remove.innerHTML=icon('x');remove.onclick=e=>{e.stopPropagation();const index=items.indexOf(item);if(index>=0)items.splice(index,1);selection.delete(item.id);if(selected===item.id)selected=[...selection].at(-1)||null;renderImages();renderStack();renderOutline()};figure.append(img,remove);el.append(figure,caption);el.onpointerdown=e=>startDrag(e,item,el);el.onfocus=()=>{if(!selection.has(item.id))selectImage(item.id)};el.classList.toggle('selected',selection.has(item.id));el.onkeydown=e=>{if(['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(e.key)){e.preventDefault();item.x+=(e.key==='ArrowRight'?12:e.key==='ArrowLeft'?-12:0);item.y+=(e.key==='ArrowDown'?12:e.key==='ArrowUp'?-12:0);el.style.left=item.x+'px';el.style.top=item.y+'px'}};$('world').append(el)});renderJobs();paintDesktopPeek() }
+function renderImages(){ $('world').replaceChildren();items.forEach(item=>{const el=document.createElement('div');el.className='board-image'+(item.result?' simulated-result':'');el.tabIndex=0;el.title=item.name+' · 按住 Ctrl 拖出原图';el.dataset.image=item.id;el.setAttribute('aria-label',item.name+'，可拖动到能力卡片');el.style.translate=`${item.x}px ${item.y}px`;el.style.height=quickgenBoardImageLayout.size(resourceDimensions.get(item.resourceId)).height+'px';el.style.transform=`scale(${item.displayScale||1})`;el.style.transformOrigin='0 0';const figure=document.createElement('figure'),img=document.createElement('img'),caption=document.createElement('figcaption'),remove=document.createElement('button');img.src=item.src;img.alt=item.name;img.draggable=false;caption.textContent=item.name;remove.className='remove';remove.setAttribute('aria-label','移除'+item.name);remove.innerHTML=icon('x');remove.onclick=e=>{e.stopPropagation();const index=items.indexOf(item);if(index>=0)items.splice(index,1);selection.delete(item.id);if(selected===item.id)selected=[...selection].at(-1)||null;renderImages();renderStack();renderOutline()};figure.append(img,remove);el.append(figure,caption);el.onpointerdown=e=>startDrag(e,item,el);el.onfocus=()=>{if(!selection.has(item.id))selectImage(item.id)};el.classList.toggle('selected',selection.has(item.id));el.onkeydown=e=>{if(['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(e.key)){e.preventDefault();item.x+=(e.key==='ArrowRight'?12:e.key==='ArrowLeft'?-12:0);item.y+=(e.key==='ArrowDown'?12:e.key==='ArrowUp'?-12:0);el.style.translate=`${item.x}px ${item.y}px`}};$('world').append(el)});renderJobs();paintDesktopPeek() }
 function centerOutline(animate=false){
  if(!open||!selected)return;const rail=$('outline'),thumb=[...rail.querySelectorAll('.outline-thumb')].find(n=>n.dataset.image===selected);if(!thumb)return;
  rail.style.setProperty('--edge-pad',Math.max(0,(rail.clientHeight-34)/2)+'px');
@@ -154,19 +160,39 @@ function paintSelection(){document.querySelectorAll('.board-image,.outline-thumb
 function selectImage(id,center=true){selected=id;selection.clear();if(id)selection.add(id);paintSelection();if(center)centerOutline(true)}
 function renderOutline(){const list=$('outline-list');list.replaceChildren();[...items].sort((a,b)=>b.addedAt-a.addedAt||b.order-a.order).forEach(item=>{const thumb=document.createElement('button');thumb.className='outline-thumb';thumb.dataset.image=item.id;thumb.dataset.addedAt=String(item.addedAt);thumb.setAttribute('aria-label','大纲：'+item.name);thumb.setAttribute('aria-pressed',String(selected===item.id));const img=document.createElement('img');img.src=item.src;img.alt='';img.draggable=false;thumb.append(img);thumb.onpointerdown=e=>startDrag(e,item,thumb,'outline');thumb.onclick=()=>selectImage(item.id);list.append(thumb)});if(!selected){$('outline').style.setProperty('--edge-pad','0px');$('outline').scrollTop=0}paintSelection();centerOutline()}
 new ResizeObserver(()=>{if(open&&!gesture)centerOutline()}).observe($('panel'));
-function showCanvas(instant=false){if(!items.length){$('files').click();return}open=true;$('canvas').hidden=false;$('canvas-tools').hidden=false;$('outline').hidden=false;$('stack').setAttribute('aria-expanded','true');if(!placed)arrange();renderOutline();if(!reduced&&!instant)$('canvas').animate([{opacity:0},{opacity:1}],{duration:180,easing:'ease-out'});camera()}
+function showCanvas(instant=false){open=true;paintBoardBackground();$('canvas').hidden=false;$('canvas-tools').hidden=false;$('outline').hidden=false;$('stack').setAttribute('aria-expanded','true');if(!placed)arrange();renderOutline();if(!reduced&&!instant)$('canvas').animate([{opacity:0},{opacity:1}],{duration:180,easing:'ease-out'});camera()}
 function hideCanvas(){setPassThrough(false);cancelGesture();open=false;$('canvas').hidden=true;$('canvas-tools').hidden=true;$('outline').hidden=true;$('stack').setAttribute('aria-expanded','false');saveSoon()}
 function setPassThrough(value,instant=false){
  panelLayout?.cancel();
  clearDesktopPeek();
- passthrough=Boolean(value&&open);cancelGesture();spaceHeld=false;$('canvas').classList.remove('pan-ready');document.body.classList.toggle('desktop-mode',passthrough);$('canvas').inert=passthrough;$('outline').inert=passthrough;
+ passthrough=Boolean(value&&open);cancelGesture();spaceHeld=false;$('canvas').classList.remove('pan-ready');document.body.classList.toggle('desktop-mode',passthrough);$('canvas').inert=false;$('outline').inert=passthrough;
  
  $('canvas-mode').setAttribute('aria-pressed',String(passthrough));$('canvas-mode').setAttribute('aria-label',passthrough?'恢复画板操作模式':'切换桌面穿透模式');$('canvas-mode').innerHTML=icon(passthrough?'panel-top':'monitor');
  $('outline').hidden=passthrough||!open;setPanelVisible(!passthrough||pinned,instant);
  saveSoon();
 }
 $('canvas-mode').onclick=()=>setPassThrough(!passthrough);
-function paintDesktopPeek(){for(const el of document.querySelectorAll('#world .board-image')){const hit=passthrough&&open&&desktopPeekIds.has(el.dataset.image);if(el.classList.contains('desktop-peek')!==hit)el.classList.toggle('desktop-peek',hit)}}
+
+function paintBoardBackground(){document.body.dataset.boardBackground=boardBackground;}
+async function runShortcut(action){
+ if(shortcutBusy||quitting||noteBarrier||outboundDragging||!storageReady)return;shortcutBusy=true;
+ try{
+  if(action==='ink'){await switchInk(!inkTools?.active);return;}
+  if(action==='note'||action==='board'){
+   if(action==='note'&&inkTools?.active){await switchInk(false);if(inkTools?.active)return;}
+   if(notesMode.active){await switchNotes(false);if(notesMode.active)return;}
+   if(action==='note'){await syncNative();await invoke('note_focus_recent');return;}
+   if(open)hideCanvas();else{await restorePanel(true);showCanvas(true);}await syncNative();return;
+  }
+  if(!open||notesMode.active||inkTools?.active)return;
+  if(action==='preview')setPassThrough(!passthrough,true);
+  else if(['gray','white','black'].includes(action)){boardBackground=action;paintBoardBackground();setPassThrough(false,true);}
+  await syncNative();
+ }catch(error){hints.set('shortcut-error',{priority:30,text:'快捷键操作未完成：'+String(error),dismissible:true});}
+ finally{shortcutBusy=false;}
+}
+
+function paintDesktopPeek(){for(const el of document.querySelectorAll('#world .board-image')){const hit=false;if(el.classList.contains('desktop-peek')!==hit)el.classList.toggle('desktop-peek',hit)}}
 function clearDesktopPeek(){desktopPeekIds.clear();paintDesktopPeek()}
 function setPanelVisible(visible,instant=false){if(!panelMotion){$('dock').hidden=!visible;$('notch').hidden=visible;return Promise.resolve(true)}if(visible===panelMotion.visible&&!panelMotion.active)return Promise.resolve(true);if(visible)dropGate.opening();else dropGate.closed();return panelMotion.set(visible,instant).then(done=>{if(done&&visible)dropGate.expanded();return done})}
 function restorePanel(instant=false){return setPanelVisible(true,instant)}
@@ -174,11 +200,12 @@ function collapse(instant=false){hideCanvas();setPanelVisible(false,instant);syn
 function targetAt(x,y){return [...cards.values()].find(card=>{const r=card.el.getBoundingClientRect();return x>=r.left&&x<=r.right&&y>=r.top&&y<=r.bottom})}
 function highlight(card){cards.forEach(c=>c.el.classList.toggle('target',c===card))}
 function freeResultPosition(input){
- const occupied=[...items,...jobs.filter(j=>j.state!=='done')];
- for(let ring=1;ring<60;ring++)for(const [dx,dy] of [[-198*ring,0],[198*ring,0],[0,160*ring],[0,-160*ring]]){
- const x=input.x+dx,y=input.y+dy;const panel=$('dock').getBoundingClientRect();if(x*scale+tx+180*scale>panel.left-64&&x*scale+tx<panel.right&&y*scale+ty+144*scale>panel.top-80&&y*scale+ty<panel.bottom+40)continue;
- if(!occupied.some(i=>Math.abs(i.x-x)<190&&Math.abs(i.y-y)<150))return {x,y};
- }return {x:input.x-198,y:input.y};
+ const occupied=[...items,...jobs.filter(j=>j.state!=='done')],size=imageSize(input),panel=$('dock').getBoundingClientRect();
+ const overlaps=(a,b)=>a.x<b.x+b.width+10&&a.x+a.width+10>b.x&&a.y<b.y+b.height+10&&a.y+a.height+10>b.y;
+ for(let ring=1;ring<60;ring++)for(const [dx,dy]of [[-(size.width+18)*ring,0],[(size.width+18)*ring,0],[0,(size.height+18)*ring],[0,-(size.height+18)*ring]]){
+  const candidate={x:input.x+dx,y:input.y+dy,...size};if(overlaps({x:candidate.x*scale+tx,y:candidate.y*scale+ty,width:size.width*scale,height:size.height*scale},{x:panel.left-64,y:panel.top-80,width:panel.width+64,height:panel.height+120}))continue;
+  if(!occupied.some(item=>overlaps(candidate,{x:item.x,y:item.y,...(item.resourceId?imageSize(item):{width:180,height:144})})))return{x:candidate.x,y:candidate.y};
+ }return{x:input.x-size.width-18,y:input.y};
 }
 function jobIsMock(j){return taskMirror.tasks.get(j.hostTaskId)?.request.capability.connection_id==='internal-mock';}
 function jobSaveFailed(j){
@@ -215,7 +242,7 @@ function simulate(inputs,card){
  trackBoardWork((async()=>{for(const job of added){try{await submitDurable(job)}catch(error){notice(String(error));renderJobs()}}await syncDurableTasks();})());
 }
 async function dragOut(item){
- if(outboundDragging||notesMode.active||passthrough||quitting||!item.resourceId)return;
+ if(outboundDragging||notesMode.active||quitting||!item.resourceId)return;
  outboundDragging=true;cancelGesture();
  try{await invoke('resource_drag_out',{id:item.resourceId});hints.clear('drag-output');}
  catch(error){hints.set('drag-output',{priority:20,text:'拖出未完成：'+String(error)});}
@@ -225,12 +252,23 @@ function startDrag(e,item,el,source='canvas'){
  if(e.button===0&&e.ctrlKey&&!e.altKey&&!e.shiftKey&&source==='canvas'&&!e.target.closest('button')){e.preventDefault();e.stopPropagation();trackBoardWork(dragOut(item));return;}
 
  if(e.button!==0||spaceHeld||(source==='canvas'&&e.target.closest('button')))return;e.stopPropagation();e.preventDefault();if(source==='stack')suppressStackClick=false;
+ if(passthrough&&source==='canvas')selectImage(item.id,false);
  if(source==='canvas'&&selection.has(item.id)){selected=item.id;centerOutline(true)}else selectImage(item.id,source==='canvas');el.focus({preventScroll:true});el.setPointerCapture(e.pointerId);
- gesture={type:'image',source,item,el,id:e.pointerId,x:e.clientX,y:e.clientY,ix:item.x,iy:item.y,moved:false,members:(source==='canvas'?items.filter(i=>selection.has(i.id)):[item]).map(i=>({item:i,x:i.x,y:i.y,el:[...document.querySelectorAll('.board-image')].find(n=>n.dataset.image===i.id)}))};
+ gesture={type:'image',source,item,el,id:e.pointerId,x:e.clientX,y:e.clientY,ix:item.x,iy:item.y,moved:false,members:(source==='canvas'?items.filter(i=>selection.has(i.id)):[item]).map(i=>({item:i,x:i.x,y:i.y,el:[...document.querySelectorAll('.board-image')].find(n=>n.dataset.image===i.id)}))};syncNativeSoon();
 }
-function moveGroup(g,dx=0,dy=0){for(const m of g.members){m.item.x=m.x+dx;m.item.y=m.y+dy;m.el.style.left=m.item.x+'px';m.el.style.top=m.item.y+'px'}}
-function cleanDrag(){marquee.hidden=true;if(gesture?.type==='image'){gesture.el.classList.remove('dragging');gesture.el.style.opacity='';gesture.members.forEach(m=>{m.el.classList.remove('dragging');m.el.style.opacity=''})}gesture=null;ghost?.remove();ghost=null;highlight(null);$('canvas').classList.remove('panning')}
+function moveGroup(g,dx=0,dy=0){for(const m of g.members){m.item.x=m.x+dx;m.item.y=m.y+dy;m.el.style.translate=`${m.item.x}px ${m.item.y}px`}}
+function cleanDrag(){marquee.hidden=true;if(gesture?.type==='image'){gesture.el.classList.remove('dragging');gesture.el.style.opacity='';gesture.members.forEach(m=>{m.el.classList.remove('dragging');m.el.style.opacity=''})}gesture=null;ghost?.remove();ghost=null;highlight(null);$('canvas').classList.remove('panning');syncNativeSoon()}
 function cancelGesture(){if(gesture?.type==='select'){selection.clear();gesture.before.forEach(id=>selection.add(id));selected=gesture.previous;paintSelection();}if(gesture?.type==='image'&&gesture.source==='canvas'){moveGroup(gesture)}cleanDrag()}
+// Keep the stack-to-preset corridor internal. Outside this envelope a held
+// drag becomes a Windows file copy, using the same guarded export as Ctrl-drag.
+function exportStackOutside(e){
+ const g=gesture;if(g?.type!=='image'||g.source!=='stack'||!(e.buttons&1)||!g.item.resourceId||outboundDragging||notesMode.active||passthrough||quitting)return false;
+ const a=$('stack').getBoundingClientRect(),b=$('panel').getBoundingClientRect(),pad=12;
+ if(e.clientX>=Math.min(a.left,b.left)-pad&&e.clientX<=Math.max(a.right,b.right)+pad&&e.clientY>=Math.min(a.top,b.top)-pad&&e.clientY<=Math.max(a.bottom,b.bottom)+pad)return false;
+ suppressStackClick=true;
+ if(g.el.hasPointerCapture(g.id))g.el.releasePointerCapture(g.id);
+ trackBoardWork(dragOut(g.item));return true;
+}
  document.addEventListener('pointermove',e=>{
  if(!gesture)return;const dx=e.clientX-gesture.x,dy=e.clientY-gesture.y;
  if(gesture.type==='select'){
@@ -240,6 +278,7 @@ function cancelGesture(){if(gesture?.type==='select'){selection.clear();gesture.
  }
  if(gesture.type==='pan'){tx=gesture.tx+dx;ty=gesture.ty+dy;camera();return}
  if(!gesture.moved&&Math.hypot(dx,dy)<4)return;
+ if(exportStackOutside(e))return;
  if(!gesture.moved){gesture.moved=true;gesture.el.classList.add('dragging');ghost=document.createElement('img');ghost.className='drag-ghost';ghost.src=gesture.item.src;document.body.append(ghost)}
  const target=targetAt(e.clientX,e.clientY);highlight(target);ghost.hidden=gesture.source==='canvas'&&!target;ghost.style.left=e.clientX+'px';ghost.style.top=e.clientY+'px';gesture.el.style.opacity=target?'.35':'';
  if(gesture.source==='canvas'){moveGroup(gesture,dx/scale,dy/scale);gesture.members.forEach(m=>{m.el.classList.add('dragging');m.el.style.opacity=target?'.35':''})}
@@ -251,6 +290,7 @@ function cancelGesture(){if(gesture?.type==='select'){selection.clear();gesture.
  cleanDrag();if(g.type==='image'||g.type==='select')centerOutline(true);
  });document.addEventListener('pointercancel',cancelGesture);
 $('canvas').onpointerdown=e=>{
+ if(passthrough)return;
  const pan=e.button===1||(e.button===0&&spaceHeld);
  if(!pan&&(e.button!==0||e.target.closest('.board-image,.generation-job')))return;e.preventDefault();
  if(pan){gesture={type:'pan',x:e.clientX,y:e.clientY,tx,ty};$('canvas').classList.add('panning')}
@@ -260,8 +300,15 @@ $('canvas').onpointerdown=e=>{
  document.addEventListener('keydown',e=>{if(e.code==='Space'&&open&&!passthrough&&!e.target.closest('input,textarea')){e.preventDefault();spaceHeld=true;$('canvas').classList.add('pan-ready')}});
  document.addEventListener('keyup',e=>{if(e.code==='Space'){spaceHeld=false;$('canvas').classList.remove('pan-ready')}});
  window.addEventListener('blur',()=>{spaceHeld=false;$('canvas').classList.remove('pan-ready');cancelGesture()});
-$('canvas').addEventListener('wheel',e=>{e.preventDefault();if(gesture)return;zoom(scale*Math.exp(-e.deltaY*.0015),e.clientX,e.clientY)},{passive:false});
-$('stack').onclick=()=>{if(inkTools?.active){trackBoardWork(switchInk(false).then(()=>{if(!inkTools.active)showCanvas()})).catch(()=>{});return;}if(notesMode.active)return;if(suppressStackClick){suppressStackClick=false;return}open?hideCanvas():showCanvas()};$('canvas-close').onclick=hideCanvas;$('zoom-in').onclick=()=>zoom(scale*1.2);$('zoom-out').onclick=()=>zoom(scale/1.2);$('zoom-value').onclick=()=>zoom(1);$('fit').onclick=arrange;
+$('canvas').addEventListener('wheel',e=>{
+ e.preventDefault();if(gesture)return;
+ if(passthrough){const el=e.target.closest('.board-image'),item=items.find(i=>i.id===el?.dataset.image);if(!item)return;
+  const before=item.displayScale||1,next=Math.max(.2,Math.min(6,before*Math.exp(-e.deltaY*.0015)));
+  const x=(e.clientX-tx)/scale,y=(e.clientY-ty)/scale;item.x=x-(x-item.x)*next/before;item.y=y-(y-item.y)*next/before;item.displayScale=next;
+  el.style.translate=`${item.x}px ${item.y}px`;el.style.transform=`scale(${next})`;saveSoon();return;
+ }zoom(scale*Math.exp(-e.deltaY*.0015),e.clientX,e.clientY);
+},{passive:false});
+$('stack').onclick=()=>{if(inkTools?.active){trackBoardWork(switchInk(false).then(()=>{if(!inkTools?.active)showCanvas()})).catch(()=>{});return;}if(notesMode.active)return;if(suppressStackClick){suppressStackClick=false;return}open?hideCanvas():showCanvas()};$('canvas-close').onclick=hideCanvas;$('zoom-in').onclick=()=>zoom(scale*1.2);$('zoom-out').onclick=()=>zoom(scale/1.2);$('zoom-value').onclick=()=>zoom(1);$('fit').onclick=arrange;
 $('pin').onclick=()=>{pinned=!pinned;$('pin').setAttribute('aria-pressed',String(pinned));$('pin').setAttribute('aria-label',pinned?'取消常驻面板':'常驻面板');if(passthrough)setPassThrough(true)};$('notch').onclick=()=>{restorePanel();if(passthrough)setPassThrough(false)};
 $('theme').onclick=async()=>{const next=document.body.classList.contains('light')?'dark':'light';try{await invoke('save_config',{section:'theme',value:next});applyTheme(next)}catch(e){notice(String(e))}};
 $('desktop').onpointerdown=()=>{if(!pinned&&!open)collapse()};
@@ -269,39 +316,262 @@ document.addEventListener('keydown',e=>{if(e.key==='Escape'){if(gesture){cancelG
 const noteMutations=new Set();
 function mutateNote(work){noteMutations.add(work);work.finally(()=>noteMutations.delete(work)).catch(()=>{});return trackBoardWork(work);}
 let overviewRefresh=0;
-const overviewView=quickgenNotesOverview.mount({layer:$('notes-overview'),onError:error=>notice(String(error)),onToggle:note=>{
- if(quitting||noteBarrier)return Promise.resolve();
- return mutateNote((async()=>{await invoke('note_set_resident',{id:note.id,resident:!note.resident});await refreshNotesOverview();})());
-}});
-const notesMode=quickgenNotesOverview.createMode({
- list:()=>invoke('notes_list'),flush:()=>invoke('notes_flush'),present:overview=>invoke('notes_present',{overview}),release:()=>invoke('notes_release'),
- render:notes=>{overviewView.reset();$('notes-overview').hidden=false;overviewView.render(notes);},
- changed:active=>{document.body.classList.toggle('notes-overview-mode',active);$('notes-overview').hidden=!active;$('notes-entry').setAttribute('aria-expanded',String(active));if(!active)overviewView.cancel();syncNativeSoon();},
- empty:()=>hints.set('notes-empty',{priority:20,text:'右键便签按钮，新建便签',dismissible:true})
-});
-async function refreshNotesOverview(){const sequence=++overviewRefresh;if(!notesMode.active)return;const notes=await invoke('notes_list');if(sequence===overviewRefresh&&notesMode.active)overviewView.render(notes.filter(n=>!n.deleted));}
+let overviewView,notesMode={active:false},notesGeneration=0;
+let notesAssets=[],notesChanges=Promise.resolve();
+function closeNotesOverview(){
+ overviewView?.close();overviewView=null;notesMode.active=false;
+ const layer=$('notes-overview');layer.hidden=true;delete layer.dataset.rendered;
+ document.body.classList.remove('notes-overview-mode');$('notes-entry').setAttribute('aria-expanded','false');syncNativeSoon();
+}
+function mountNotesOverview(){
+ const binding=notesBinding;
+ const invoke=(command,args)=>binding.invoke(command,args);
+ notesMode={active:false,async set(value){
+  if(value===notesMode.active)return;
+  if(!value){await invoke('notes_present',{overview:false});await invoke('notes_release');closeNotesOverview();return;}
+  const live=async()=>(await invoke('notes_list')).filter(n=>!n.deleted);
+  const empty=()=>hints.set('notes-empty',{priority:20,text:'右键便签按钮，新建便签',dismissible:true});
+  if(!(await live()).length){empty();return;}
+  try{
+   await invoke('notes_flush');const notes=await live();if(!notes.length){await invoke('notes_release');empty();return;}
+   await invoke('notes_present',{overview:true});
+   const layer=$('notes-overview');layer.hidden=false;
+   overviewView=await quickgenPanelFrame(layer,'notes',notesGeneration,async(method,args)=>{
+    if(method!=='resident'||!notesMode.active||quitting||noteBarrier)throw Error('便签总览动作不可用');
+    return mutateNote((async()=>{await invoke('note_set_resident',{id:args.id,resident:args.resident});await refreshNotesOverview();})());
+   },message=>{
+    if(message.event==='close')trackBoardWork(switchNotes(false));
+    if(message.event==='error')notice(String(message.text));
+   });
+   layer.dataset.rendered=await overviewView.call('render',{notes,reset:true});
+   notesMode.active=true;document.body.classList.add('notes-overview-mode');$('notes-entry').setAttribute('aria-expanded','true');syncNativeSoon();
+  }catch(error){
+   try{await invoke('notes_present',{overview:false});await invoke('notes_release');closeNotesOverview();}
+   catch(recovery){if(notesBinding!==binding)throw error;notesMode.active=true;throw Error(String(error)+'；恢复窗口失败：'+recovery);}
+   throw error;
+  }
+ }};
+}
+async function mountPanelStyles(id,generation,assets){
+ const model=await invoke('tools_panel_styles',{id,generation});
+ const node=document.createElement('style');node.textContent=model.css;assets.push(node);document.head.append(node);return model.options;
+}
+async function releaseNotesBinding(){
+ const binding=notesBinding;notesBinding=null;
+ if(!binding)return;
+ binding.events.abort();
+ const results=await Promise.allSettled(binding.subscriptions.map(unlisten=>unlisten()));
+ for(const key of binding.hints)hints.clear(key);
+ const failure=results.find(result=>result.status==='rejected');
+ if(failure)throw failure.reason;
+}
+async function bindNoteEvents(generation){
+ const binding={generation,events:new AbortController(),subscriptions:[],hints:new Set(['notes-empty','notes-mode-error'])};notesBinding=binding;
+ const signal=binding.events.signal;
+ const invoke=(command,args)=>{
+  if(notesBinding!==binding)return Promise.reject(Error('便签调用已过期'));
+  return rawInvoke(command,{...args,toolGeneration:generation});
+ };
+ binding.invoke=invoke;
+ const subscribe=async(name,callback)=>{
+  const unlisten=await window.__TAURI__.event.listen(name,event=>{if(notesBinding===binding)callback(event);},{target:{kind:'WebviewWindow',label:'main'}});
+  binding.subscriptions.push(unlisten);
+ };
+$('notes-entry').addEventListener('contextmenu',e=>{e.preventDefault();if(quitting||noteBarrier)return;trackBoardWork((async()=>{try{if(notesMode.active){await switchNotes(false);if(notesMode.active)return;}await mutateNote((async()=>{const note=await invoke('note_create');hints.clear('notes-empty');await invoke('note_open',{id:note.id});})())}catch(error){notice('便签创建或打开失败：'+error)}})());},{signal});
+$('notes-entry').addEventListener('click',()=>{if(quitting||noteBarrier)return;trackBoardWork(switchNotes(!notesMode.active));},{signal});
+document.addEventListener('keydown',e=>{if(!notesMode.active)return;if(e.key==='Escape'){e.preventDefault();e.stopImmediatePropagation();trackBoardWork(switchNotes(false));}else if(e.code==='Space')e.stopImmediatePropagation();},{capture:true,signal});
+await subscribe('note-changed',e=>{const note=e.payload;if(note.deleted)offerUndo(note);else hints.clear('undo:'+note.id);if(notesMode.active)refreshNotesOverview().catch(error=>notice(String(error)));});
+await subscribe('note-save-error',e=>{const {id,error}=e.payload;const key='note-error:'+id;binding.hints.add(key);if(error)hints.set(key,{priority:40,text:'便签保存未完成：'+error,actionText:'查看',action:()=>{if(noteBarrier||quitting)return;trackBoardWork((async()=>{if(notesMode.active){await switchNotes(false);if(notesMode.active)return;}await mutateNote(invoke('note_open',{id}));})().catch(error=>notice(String(error))));}});else hints.clear(key);});
+}
+async function syncNotesPlugin(){
+ const state=await invoke('tools_read'),runtime=state.runtime.notes;
+ if(notesGeneration!==(runtime.generation||0)||(!runtime.generation&&notesAssets.length)){
+  notesGeneration=0;overviewRefresh++;await releaseNotesBinding();closeNotesOverview();
+  notesMode={active:false};overviewView=null;
+  const layer=$('notes-overview'),replacement=layer.cloneNode(false);
+  const grid=document.createElement('div');grid.className='notes-grid';replacement.append(grid);
+  replacement.hidden=true;layer.replaceWith(replacement);
+  document.body.classList.remove('notes-overview-mode');
+  $('notes-entry').setAttribute('aria-expanded','false');$('notes-entry').hidden=true;
+  for(const node of notesAssets)node.remove();
+  notesAssets=[];delete window.quickgenNotesOverview;delete window.quickgenNoteAppearance;
+  if(runtime.generation){
+   try{
+   await mountPanelStyles('notes',runtime.generation,notesAssets);
+   await bindNoteEvents(runtime.generation);
+   mountNotesOverview();
+   const restored=await invoke('notes_list');
+   for(const note of restored.filter(n=>n.deleted))offerUndo(note);
+   for(const note of restored.filter(n=>n.resident&&!n.deleted))await invoke('note_open',{id:note.id});
+   notesGeneration=runtime.generation;
+   }catch(error){
+    await releaseNotesBinding();for(const node of notesAssets)node.remove();notesAssets=[];
+    closeNotesOverview();throw error;
+   }
+  }
+ }
+ $('notes-entry').hidden=!notesGeneration||!state.tools.notes.entryVisible;
+ syncNativeSoon();
+ if(runtime.error)throw Error(runtime.error);
+}
+function refreshNotesPlugin(){
+ notesChanges=notesChanges.then(syncNotesPlugin).then(()=>hints.clear('notes-plugin-load')).catch(error=>hints.set('notes-plugin-load',{priority:40,text:'便签加载失败：'+error,actionText:'重试',action:refreshNotesPlugin}));
+ return notesChanges;
+}
+async function refreshNotesOverview(){const sequence=++overviewRefresh;if(!notesMode.active)return;const notes=await invoke('notes_list');if(sequence===overviewRefresh&&notesMode.active)$('notes-overview').dataset.rendered=await overviewView.call('render',{notes:notes.filter(n=>!n.deleted),reset:false});}
 async function switchNotes(value){
- if(noteBarrier||quitting)return;
- if(value&&inkTools?.active){await switchInk(false);if(inkTools.active)return;}
+ const binding=notesBinding;
+ if(noteBarrier||quitting||!notesGeneration||!binding)return;
+ if(value&&inkTools?.active){await switchInk(false);if(inkTools?.active)return;}
  noteBarrier=true;cancelGesture();
  try{await Promise.allSettled([...noteMutations]);await notesMode.set(value);hints.clear('notes-mode-error');}
- catch(error){hints.set('notes-mode-error',{priority:40,text:'便签切换未完成：'+error,actionText:'重试',action:()=>trackBoardWork(switchNotes(value))});}
+ catch(error){if(notesBinding!==binding)return;hints.set('notes-mode-error',{priority:40,text:'便签切换未完成：'+error,actionText:'重试',action:()=>trackBoardWork(switchNotes(value))});}
  finally{noteBarrier=false;}
 }
 async function switchInk(value){
- if(quitting||noteBarrier)return;
+ if(quitting||noteBarrier||!inkTools)return;
  try{if(value&&notesMode.active){await switchNotes(false);if(notesMode.active)return;}if(value){await syncNative();}await inkTools.set(value);hints.clear('ink-mode-error');}
  catch(error){hints.set('ink-mode-error',{priority:40,text:'画笔切换未完成：'+error,actionText:'重新打开',action:()=>trackBoardWork(switchInk(true))});throw error;}
 }
-async function clearInk(){if(quitting||noteBarrier)return;try{await inkTools.clear();hints.clear('ink-clear-error');}catch(error){hints.set('ink-clear-error',{priority:40,text:'画笔清空未确认：'+error,actionText:'重试清空',action:()=>trackBoardWork(clearInk())});}}
-inkTools=quickgenInkTools.mount({onClear:()=>trackBoardWork(clearInk()),entry:$('ink-entry'),row:$('ink-tools'),invoke,onToggle:value=>trackBoardWork(switchInk(value)).catch(()=>{}),onChange:syncNativeSoon,onSaved:()=>hints.clear('ink-style-error'),onError:error=>hints.set('ink-style-error',{priority:40,text:'画笔设置未保存：'+error,dismissible:true})});
-const inkChannel=new window.__TAURI__.core.Channel();inkChannel.onmessage=data=>inkTools.consume(data);await invoke('ink_subscribe',{channel:inkChannel});
-await window.__TAURI__.event.listen('ink-error',e=>{const key='ink-error:'+e.payload.id;if(e.payload.error)hints.set(key,{priority:40,text:'画笔更改未确认：'+e.payload.error,actionText:'打开画笔',action:()=>trackBoardWork(switchInk(true)).catch(()=>{})});else hints.clear(key);},{target:{kind:'WebviewWindow',label:'main'}});
-await inkTools.load();
-document.addEventListener('keydown',e=>{if(e.key==='Escape'&&inkTools.active){e.preventDefault();e.stopImmediatePropagation();trackBoardWork(switchInk(false)).catch(()=>{});}},true);
-$('notes-entry').oncontextmenu=e=>{e.preventDefault();if(quitting||noteBarrier)return;trackBoardWork((async()=>{try{if(notesMode.active){await switchNotes(false);if(notesMode.active)return;}await mutateNote((async()=>{const note=await invoke('note_create');hints.clear('notes-empty');await invoke('note_open',{id:note.id});})())}catch(error){notice('便签创建或打开失败：'+error)}})());};
-$('notes-entry').onclick=()=>{if(quitting||noteBarrier)return;trackBoardWork(switchNotes(!notesMode.active));};
-document.addEventListener('keydown',e=>{if(!notesMode.active)return;if(e.key==='Escape'){e.preventDefault();e.stopImmediatePropagation();trackBoardWork(switchNotes(false));}else if(e.code==='Space')e.stopImmediatePropagation();},true);
+async function clearInk(){if(quitting||noteBarrier||!inkTools)return;try{await inkTools.clear();hints.clear('ink-clear-error');}catch(error){hints.set('ink-clear-error',{priority:40,text:'画笔清空未确认：'+error,actionText:'重试清空',action:()=>trackBoardWork(clearInk())});}}
+let inkMount=null,inkChanges=Promise.resolve();
+async function unmountInk(){
+ const mounted=inkMount;
+ inkMount=null;inkTools=null;$('ink-entry').hidden=true;
+ if(!mounted)return;
+ mounted.events.abort();
+ if(mounted.unlisten)await mounted.unlisten();
+ if(mounted.channel){mounted.channel.onmessage=()=>{};mounted.channel.cleanupCallback();}
+ mounted.controls?.dispose();
+ for(const node of mounted.assets)node.remove();
+ delete window.quickgenInkTools;delete window.quickgenInkColors;
+ syncNativeSoon();
+}
+async function syncInkPlugin(){
+ const state=await invoke('tools_read'),generation=state.runtime.ink.generation;
+ panelToolRecords=state.tools;
+ syncExternalEntry(state);
+ $('panel-bottom-tools').dataset.firstTool=state.tools.ink.order<state.tools.notes.order?'ink':'notes';
+ if(!generation){await unmountInk();if(state.runtime.ink.error)throw Error(state.runtime.ink.error);return;}
+ if(inkMount?.generation===generation){$('ink-entry').hidden=!state.tools.ink.entryVisible;return;}
+ await unmountInk();
+ const mounted={generation,assets:[],events:new AbortController()};
+ inkMount=mounted;
+ try{
+  const options=await mountPanelStyles('ink',generation,mounted.assets);
+  const {signal}=mounted.events;
+  const call=(command,args)=>{
+   if(signal.aborted)return Promise.reject(Error('画笔调用已过期'));
+   return invoke(command,{...args,toolGeneration:generation});
+  };
+  const entry=$('ink-entry'),row=$('ink-tools');
+  let session=null,changing=Promise.resolve(),clearing=false,clearSequence=1;
+  const stream=crypto.randomUUID();
+  const choices=quickgenChoiceBar(row,options,option=>{
+   changing=changing.then(async()=>{
+    if(!session?.active||signal.aborted)return;
+    if(option.field==='color')consume(await call('ink_color',{index:(Number(option.key)+9)%10}));
+    else consume(await call('ink_style',{style:{...session.style,width:option.value}}));
+    hints.clear('ink-style-error');
+   }).catch(error=>{if(!signal.aborted)hints.set('ink-style-error',{priority:40,text:'画笔设置未保存：'+error,dismissible:true});});
+  },signal);
+  function consume(data){
+   const next=data?.session;
+   if(signal.aborted||!next||(session&&(next.epoch<session.epoch||next.revision<session.revision)))return;
+   session=next;choices.select(next.style);
+   entry.title=next.active?'放回画笔 · 右键清空全部':'拿起画笔 · 右键清空全部';
+   entry.setAttribute('aria-label',next.active?'放回画笔，退出绘制':'拿起画笔，双击输入文字，中键拖动最近一笔或文字');
+   entry.setAttribute('aria-pressed',String(next.active));entry.setAttribute('aria-expanded',String(next.active));
+   row.hidden=!next.active;syncNativeSoon();
+  }
+  const controls=inkTools=mounted.controls={
+   get active(){return !!session?.active;},
+   async set(value){try{await changing;consume(await call('ink_set_active',{enabled:value}));}finally{if(!signal.aborted)consume(await call('ink_snapshot'));}},
+   async load(){consume(await call('ink_snapshot'));},
+   async clear(){if(clearing)return;clearing=true;try{consume(await call('ink_clear',{stream,sequence:clearSequence}));clearSequence++;}finally{clearing=false;}},
+   consume,
+   dispose(){entry.onclick=entry.oncontextmenu=null;row.hidden=true;}
+  };
+  entry.onclick=()=>trackBoardWork(switchInk(!controls.active)).catch(()=>{});
+  entry.oncontextmenu=e=>{e.preventDefault();e.stopPropagation();trackBoardWork(clearInk());};
+  document.addEventListener('keydown',e=>{
+   if(!controls.active||clearing||e.defaultPrevented||e.repeat||e.isComposing||e.keyCode===229||e.ctrlKey||e.altKey||e.metaKey||e.shiftKey||!/^\d$/.test(e.key)||e.target?.closest?.('input,textarea,select,[contenteditable]:not([contenteditable="false"])'))return;
+   e.preventDefault();choices.key(e.key);
+  },{signal});
+  const channel=mounted.channel=new window.__TAURI__.core.Channel();channel.onmessage=data=>{if(inkMount===mounted)controls.consume(data)};
+  await call('ink_subscribe',{channel});
+  mounted.unlisten=await window.__TAURI__.event.listen('ink-error',e=>{const key='ink-error:'+e.payload.id;if(e.payload.error)hints.set(key,{priority:40,text:'画笔更改未确认：'+e.payload.error,actionText:'打开画笔',action:()=>trackBoardWork(switchInk(true)).catch(()=>{})});else hints.clear(key);},{target:{kind:'WebviewWindow',label:'main'}});
+  await controls.load();$('ink-entry').hidden=!state.tools.ink.entryVisible;
+  document.addEventListener('keydown',e=>{if(e.key==='Escape'&&controls.active){e.preventDefault();e.stopImmediatePropagation();trackBoardWork(switchInk(false)).catch(()=>{});}},{capture:true,signal:mounted.events.signal});
+ }catch(error){await unmountInk();throw error;}
+}
+function refreshInkPlugin(){
+ inkChanges=inkChanges.then(syncInkPlugin).then(()=>hints.clear('ink-plugin-load')).catch(error=>hints.set('ink-plugin-load',{priority:40,text:'画笔加载失败：'+error,actionText:'重试',action:refreshInkPlugin}));
+ return inkChanges;
+}
+function syncExternalEntry(state){
+ const record=state.tools.arke,entry=$('arke-entry');
+ entry.hidden=!record?.enabled||!record.entryVisible;
+ positionToolEntries();
+}
+function positionToolEntries(){
+ if(!panelToolRecords)return;
+ const bar=$('panel-bottom-tools');
+ const order=Object.keys(panelToolRecords).filter(id=>panelToolRecords[id].enabled&&panelToolRecords[id].entryVisible)
+  .sort((a,b)=>panelToolRecords[a].order-panelToolRecords[b].order);
+ if(!order.length){delete bar.dataset.toolOrder;bar.style.height='';syncNativeSoon();return;}
+ // Slots include the visible artwork, not just the old 36px buttons. Keep the
+ // settings button's space free on every row, and center each glyph in its slot.
+ const widths={notes:44,ink:30,arke:44},gap=6,available=Math.max(44,bar.clientWidth-28);
+ let row=0,x=0;const positions=[];
+ for(const id of order){const width=widths[id];if(x&&x+width>available){row++;x=0;}positions.push({id,row,x,width});x+=width+gap;}
+ bar.dataset.toolOrder=order.join(',');bar.style.height=(40+row*54)+'px';
+ positions.forEach(({id,row:line,x,width},index)=>{const style=$(id+'-entry')?.style;if(!style)return;
+  style.setProperty('--tool-position',index);style.setProperty('--tool-left',(2+x)+'px');
+  style.setProperty('--tool-width',width+'px');style.setProperty('--tool-rise',((row-line)*54)+'px');
+ });
+ syncNativeSoon();
+}
+let arkeLaunching=false;
+$('arke-entry').onclick=()=>trackBoardWork((async()=>{
+ if(arkeLaunching||quitting)return;arkeLaunching=true;
+ try{await invoke('tools_launch_arke');hints.clear('arke-launch');}
+ catch(error){hints.set('arke-launch',{priority:40,text:String(error),actionText:'重试',action:()=>$('arke-entry').click()});}
+ finally{arkeLaunching=false;}
+})());
+let panelToolRecords;
+const toolBar=$('panel-bottom-tools');
+let toolBarWidth=0;new ResizeObserver(()=>{if(toolBar.clientWidth!==toolBarWidth){toolBarWidth=toolBar.clientWidth;positionToolEntries();}}).observe(toolBar);
+let dragTool=null,ignoreToolClick=false;
+toolBar.addEventListener('pointerdown',e=>{
+ const entry=e.target.closest('#ink-entry,#notes-entry,#arke-entry');
+ if(e.button!==0||!entry||!panelToolRecords)return;
+ ignoreToolClick=false;dragTool={entry,id:e.pointerId,x:e.clientX,y:e.clientY,moved:false,records:panelToolRecords};
+});
+toolBar.addEventListener('pointermove',e=>{
+ if(dragTool?.id!==e.pointerId||!(e.buttons&1))return;
+ if(!dragTool.moved&&Math.hypot(e.clientX-dragTool.x,e.clientY-dragTool.y)>6){
+  dragTool.moved=true;dragTool.entry.setPointerCapture(e.pointerId);
+ }
+});
+toolBar.addEventListener('pointercancel',()=>{dragTool=null;});
+toolBar.addEventListener('pointerup',e=>{
+ const drag=dragTool;dragTool=null;
+ if(!drag?.moved||e.pointerId!==drag.id)return;
+ ignoreToolClick=true;
+ const target=document.elementFromPoint(e.clientX,e.clientY)?.closest('#ink-entry,#notes-entry,#arke-entry');
+ if(!target||target===drag.entry)return;
+ const order=Object.keys(drag.records).sort((a,b)=>drag.records[a].order-drag.records[b].order);
+ const moved=drag.entry.id.replace('-entry',''),destination=target.id.replace('-entry','');
+ const index=order.indexOf(destination);order.splice(order.indexOf(moved),1);order.splice(index,0,moved);
+ trackBoardWork(invoke('tools_order',{order,revisions:order.map(id=>drag.records[id].revision)}))
+  .catch(error=>notice('入口排序未保存：'+error));
+});
+toolBar.addEventListener('click',e=>{
+ if(ignoreToolClick){ignoreToolClick=false;e.preventDefault();e.stopImmediatePropagation();}
+},true);
+await window.__TAURI__.event.listen('config-changed',e=>{if(e.payload==='toolRegistry'){refreshInkPlugin();if(storageReady)refreshNotesPlugin();}});
+await refreshInkPlugin();
 $('receipt-show').onclick=()=>trackBoardWork((async()=>{if(inkTools?.active)await switchInk(false);if(notesMode.active){await switchNotes(false);if(notesMode.active)return;}for(const j of jobs)j.hidden=false;showCanvas(true);renderJobs();})());
 $('receipt-close').onclick=()=>hints.clear('tasks');
 let copyingImage=false;
@@ -320,7 +590,7 @@ document.addEventListener('copy',event=>{
 document.addEventListener('paste',quickgenClipboardIntake.create({allowed:()=>document.hasFocus()&&!passthrough&&!notesMode.active&&!noteBarrier&&!quitting&&!managerOpening&&storageReady,importFiles,clear:()=>hints.clear('clipboard-input'),report:text=>hints.set('clipboard-input',{priority:20,text})}));
 let picking=false;$('import').onclick=()=>{picking=true;$('files').click()};$('files').onchange=async e=>{picking=false;await importFiles([...e.target.files]);e.target.value=''};$('files').addEventListener('cancel',()=>picking=false);
 function importFiles(files){if(inkTools?.active)return trackBoardWork(switchInk(false).then(()=>importFiles(files)));if(notesMode.active)return trackBoardWork((async()=>{await switchNotes(false);if(!notesMode.active)return await importFiles(files);})());if(!storageReady){notice('画板尚未恢复，无法导入');return Promise.resolve({added:0});}return trackBoardWork(importFilesWork(files));}
-async function importFilesWork(files){let added=0;for(const file of files){if(!/^image\/(png|jpeg|webp)$/.test(file.type)||file.size>20*1024*1024){notice('请选择20 MB以内的PNG、JPG或WebP');continue}const url=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result);reader.onerror=reject;reader.readAsDataURL(file)}),img=new Image();img.src=url;try{await img.decode()}catch{URL.revokeObjectURL(url);notice('图片无法读取');continue}let record;try{record=await invoke('resource_import',{data:url,name:file.name});resourceImages.set(record.resource.id,url)}catch(error){notice(String(error));continue}const r=$('dock').getBoundingClientRect(),i=items.length;items.push({id:'local-'+nextId++,name:file.name,src:url,resourceId:record.resource.id,local:true,addedAt:Date.now(),order:nextId,x:(Math.max(16,r.left>440?r.left-410:r.right+72)+(i%2)*198-tx)/scale,y:(Math.max(80,r.top-24)+Math.floor(i/2)*160-ty)/scale});added++}if(added){restorePanel();renderStack();renderImages();renderOutline();if(!open)showCanvas()}return {added};}
+async function importFilesWork(files){let added=0;for(const file of files){if(!/^image\/(png|jpeg|webp)$/.test(file.type)||file.size>20*1024*1024){notice('请选择20 MB以内的PNG、JPG或WebP');continue}const url=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result);reader.onerror=reject;reader.readAsDataURL(file)}),img=new Image();img.src=url;try{await img.decode()}catch{URL.revokeObjectURL(url);notice('图片无法读取');continue}let record;try{record=await invoke('resource_import',{data:url,name:file.name});resourceImages.set(record.resource.id,url);resourceDimensions.set(record.resource.id,record.resource.media)}catch(error){notice(String(error));continue}const r=$('dock').getBoundingClientRect(),i=items.length;const candidate={id:'local-'+nextId++,name:file.name,src:url,resourceId:record.resource.id,local:true,addedAt:Date.now(),order:nextId,x:(Math.max(16,r.left>440?r.left-410:r.right+72)+(i%2)*198-tx)/scale,y:(Math.max(80,r.top-24)+Math.floor(i/2)*160-ty)/scale};items.push({...candidate,...quickgenBoardImageLayout.vacant(items,imageSize,candidate)});added++}if(added){restorePanel();renderStack();renderImages();renderOutline();if(!open)showCanvas()}return {added};}
 document.addEventListener('dragover',e=>{if([...e.dataTransfer.types].includes('Files')){e.preventDefault();document.body.classList.add('file-over')}});document.addEventListener('dragleave',e=>{if(!e.relatedTarget)document.body.classList.remove('file-over')});document.addEventListener('drop',async e=>{if(!e.dataTransfer.files.length)return;e.preventDefault();document.body.classList.remove('file-over');await importFiles([...e.dataTransfer.files])});
 window.addEventListener('resize',()=>{if(open&&placed){camera()}});window.addEventListener('beforeunload',()=>localUrls.forEach(url=>URL.revokeObjectURL(url)));
 async function initStorage(){
@@ -336,26 +606,25 @@ async function initStorage(){
  if(state?.version!==1||state.resourceSchemaVersion!==1)throw Error('资源场景版本不受支持，请保留本地数据');
  durable=!!state?.resourceSchemaVersion;
  if(durable){sceneClient.current=structuredClone(state);lastLocalScene=structuredClone(state);state=structuredClone(state);for(const item of state.items)item.src=await imageSource(item.resourceId);for(const job of state.jobs)job.input.src=await imageSource(job.input.resourceId);}
- if(state?.version===1){items.splice(0,items.length,...state.items);jobs.splice(0,jobs.length,...state.jobs.map(j=>({...j,card:{name:j.abilitySnapshot?.name||'已移除能力',prompt:j.abilitySnapshot?.prompt||'',el:{dataset:{preset:j.preset}}}})).filter(j=>j.card));scale=state.scale;tx=state.tx;ty=state.ty;placed=state.placed;nextId=state.nextId;jobId=state.jobId;pinned=state.pinned;selection.clear();state.selection.forEach(id=>{if(items.some(i=>i.id===id))selection.add(id)});selected=state.selected;document.body.classList.toggle('light',state.light);$('pin').setAttribute('aria-pressed',String(pinned));if(state.open&&items.length){showCanvas();setPassThrough(state.passthrough,true)}}
+ if(state?.version===1){items.splice(0,items.length,...state.items);jobs.splice(0,jobs.length,...state.jobs.map(j=>({...j,card:{name:j.abilitySnapshot?.name||'已移除能力',prompt:j.abilitySnapshot?.prompt||'',el:{dataset:{preset:j.preset}}}})).filter(j=>j.card));boardBackground=['gray','white','black'].includes(state.boardBackground)?state.boardBackground:'gray';paintBoardBackground();scale=state.scale;tx=state.tx;ty=state.ty;placed=state.placed;nextId=state.nextId;jobId=state.jobId;pinned=state.pinned;selection.clear();state.selection.forEach(id=>{if(items.some(i=>i.id===id))selection.add(id)});selected=state.selected;document.body.classList.toggle('light',state.light);$('pin').setAttribute('aria-pressed',String(pinned));if(state.open){showCanvas();setPassThrough(state.passthrough,true)}}
  storageReady=true;
  if(durable){await taskMirror.sync();for(const job of jobs)if(job.submissionId&&!job.hostTaskId){try{await submitDurable(job)}catch(error){notice(String(error))}}setInterval(syncDurableTasks,500);}
  }catch(error){storageError=String(error);notice('无法恢复本地画板，请保留当前页面：'+storageError);console.error(error)}
  finally{document.body.inert=false;renderStack();renderImages();renderOutline();camera()}
 }
 function saveSoon(){syncNativeSoon();if(!storageReady)return;clearTimeout(saveTimer);saveTimer=setTimeout(saveScene,150)}
-function snapshotScene(){return structuredClone({version:1,items:items.map(i=>({...i})),jobs:jobs.map(({card,...j})=>({...j,preset:card.el.dataset.preset,abilitySnapshot:{name:card.name,prompt:card.prompt}})),scale,tx,ty,placed,nextId,jobId,pinned,selected,selection:[...selection],open,passthrough,light:document.body.classList.contains('light')})}
+function snapshotScene(){return structuredClone({version:1,items:items.map(i=>({...i})),jobs:jobs.map(({card,...j})=>({...j,preset:card.el.dataset.preset,abilitySnapshot:{name:card.name,prompt:card.prompt}})),scale,tx,ty,placed,nextId,jobId,pinned,selected,selection:[...selection],open,passthrough,boardBackground,light:document.body.classList.contains('light')})}
 function saveScene(){if(!storageReady)return;clearTimeout(saveTimer);return persistDurable().catch(error=>{notice('保存失败：'+String(error));throw error});}
  document.addEventListener('pointerup',saveSoon);document.addEventListener('keyup',saveSoon);document.addEventListener('click',saveSoon);document.addEventListener('visibilitychange',()=>{if(document.hidden)saveScene()});window.addEventListener('pagehide',saveScene);
 function applyTheme(mode){document.documentElement.dataset.theme=mode;document.body.classList.toggle('light',mode==='light'||(mode==='system'&&matchMedia('(prefers-color-scheme:light)').matches));$('theme').innerHTML=icon(document.body.classList.contains('light')?'sun':'moon')}
 function rect(el,pad=0){const r=el.getBoundingClientRect();return{x:r.left-pad,y:r.top-pad,width:r.width+pad*2,height:r.height+pad*2}}
 function syncNativeSoon(){if(nativeTimer)return;nativeTimer=setTimeout(()=>{nativeTimer=null;syncNative()},16)}
-async function syncNative(){if(nativeBusy){nativeDirty=true;return}nativeBusy=true;try{positionHint();const rects=[],inkControls=[];for(const id of ['notes-overview','notes-entry','ink-entry','ink-tools','panel-hint','panel','stack','outline','notch','canvas-tools']){const el=$(id);if(!el.closest('[hidden]')&&getComputedStyle(el).display!=='none'&&getComputedStyle(el).visibility!=='hidden'){const bounds=rect(el,id==='stack'?32:6);rects.push(bounds);if(['ink-entry','ink-tools','panel-hint','notch'].includes(id))inkControls.push(bounds);}}const visuals=open&&passthrough?[...document.querySelectorAll('#world .board-image,#world .generation-job')].map(el=>rect(el,16)).filter(r=>r.x<innerWidth&&r.y<innerHeight&&r.x+r.width>0&&r.y+r.height>0):[];const hoverTargets=open&&passthrough?[...document.querySelectorAll('#world .board-image')].map(el=>({id:el.dataset.image,rect:rect(el)})):[];await invoke('board_view',{view:{open:open||notesMode.active,passthrough:notesMode.active?false:passthrough,pinned,visuals:notesMode.active?[]:visuals,hoverTargets:notesMode.active?[]:hoverTargets,interacting:Boolean(panelLayout?.active||gesture||panelMotion?.active),rects,inkControls,panel:rect($('panel'))}})}catch(e){notice(String(e))}finally{nativeBusy=false;if(nativeDirty){nativeDirty=false;syncNativeSoon()}}}
+async function syncNative(){if(nativeBusy){nativeDirty=true;await new Promise(resolve=>nativeWaiters.push(resolve));return syncNative();}nativeBusy=true;try{positionHint();const rects=[],inkControls=[];for(const id of ['notes-overview','notes-entry','ink-entry','ink-tools','panel-hint','panel','stack','outline','notch','canvas-tools']){const el=$(id);if(!el.closest('[hidden]')&&getComputedStyle(el).display!=='none'&&getComputedStyle(el).visibility!=='hidden'){const bounds=rect(el,id==='stack'?32:6);rects.push(bounds);if(['ink-entry','ink-tools','panel-hint','notch'].includes(id))inkControls.push(bounds);}}const visuals=open&&passthrough?[...document.querySelectorAll('#world .board-image,#world .generation-job')].map(el=>rect(el,16)).filter(r=>r.x<innerWidth&&r.y<innerHeight&&r.x+r.width>0&&r.y+r.height>0):[];const hoverTargets=open&&passthrough?[...document.querySelectorAll('#world .board-image')].map(el=>({id:el.dataset.image,rect:rect(el)})):[];await invoke('board_view',{view:{boardOpen:open&&!notesMode.active,shortcutsOpen:open&&!notesMode.active&&!inkTools?.active,open:open||notesMode.active,passthrough:notesMode.active?false:passthrough,pinned,visuals:notesMode.active?[]:visuals,hoverTargets:notesMode.active?[]:hoverTargets,interacting:Boolean(panelLayout?.active||gesture||panelMotion?.active),rects,inkControls,panel:rect($('panel'))}})}catch(e){notice(String(e))}finally{nativeBusy=false;nativeWaiters.splice(0).forEach(resolve=>resolve());if(nativeDirty){nativeDirty=false;syncNativeSoon()}}}
 async function manager(mode,presetId){managerOpening=true;try{await syncNative();await invoke('open_manager',{mode,presetId});await invoke('show_manager')}catch(e){notice(String(e))}finally{managerOpening=false}}
 $('add-ability').onclick=()=>manager('add');$('library').onclick=()=>manager('library');$('settings').onclick=()=>manager('settings');
-await window.__TAURI__.event.listen('note-changed',e=>{const note=e.payload;if(note.deleted)offerUndo(note);else hints.clear('undo:'+note.id);if(notesMode.active)refreshNotesOverview().catch(error=>notice(String(error)));});
-await window.__TAURI__.event.listen('note-save-error',e=>{const {id,error}=e.payload;const key='note-error:'+id;if(error)hints.set(key,{priority:40,text:'便签保存未完成：'+error,actionText:'查看',action:()=>{if(noteBarrier||quitting)return;trackBoardWork((async()=>{if(notesMode.active){await switchNotes(false);if(notesMode.active)return;}await mutateNote(invoke('note_open',{id}));})().catch(error=>notice(String(error))));}});else hints.clear(key);});
+
 await window.__TAURI__.event.listen('config-changed',async e=>{if(e.payload==='layout')return;try{const cfg=await invoke('load_config');renderCards(cfg.abilities);applyTheme(cfg.theme);syncNativeSoon()}catch(e){notice(String(e))}});
-function groupBlur(){clearTimeout(blurTimer);blurTimer=setTimeout(async()=>{if(outboundDragging||notesMode.active||inkTools?.active||noteBarrier||pinned||picking||managerOpening||panelLayout?.active||externalDragging)return;try{if(await invoke('board_group_focused'))return}catch(e){notice(String(e));return}if(open)setPassThrough(true);else collapse()},150)}
+function groupBlur(){clearTimeout(blurTimer);blurTimer=setTimeout(async()=>{if(outboundDragging||notesMode.active||inkTools?.active||noteBarrier||pinned||picking||managerOpening||panelLayout?.active||externalDragging)return;try{if(await invoke('board_group_focused'))return}catch(e){notice(String(e));return}if(!open)collapse()},150)}
 const nativeChannel=new window.__TAURI__.core.Channel();
 nativeChannel.onmessage=async event=>{
  if(event.type==='recovery-export'){
@@ -364,7 +633,7 @@ nativeChannel.onmessage=async event=>{
   if(!durable||!storageReady){await reply(null,'画板尚未切换到资源库，请先保留原现场');notice('画板尚未切换到资源库，请先保留原现场');return;}
   noteBarrier=true;const priorWork=[...pendingBoardWork];
   trackBoardWork((async()=>{try{
-   await Promise.allSettled(priorWork);await invoke('notes_flush');await persistDurable();const result=await invoke('recovery_export');
+   await Promise.allSettled(priorWork);await invoke('tools_flush');await persistDurable();const result=await invoke('recovery_export');
    await reply(result,null);if(!event.requestId){notice('恢复副本已验证并保存');await invoke('board_recovery_open',{directory:result.directory});}
   }catch(error){await reply(null,error).catch(report=>notice(String(report)));notice('恢复副本未完成：'+String(error));}
   finally{if(!notesMode.active)await invoke('notes_release').catch(error=>notice(String(error)));noteBarrier=false;}})());return;
@@ -381,15 +650,16 @@ nativeChannel.onmessage=async event=>{
    clearTimeout(saveTimer);
    await exitTrace('quit-save-scene');
    if(storageReady)await persistDurable();
-   await invoke('ink_set_active',{enabled:false});await exitTrace('quit-flush-notes');await invoke('notes_flush');await exitTrace('quit-host-barrier');await invoke('board_quit_saved');
+   await invoke('tools_flush');await exitTrace('quit-host-barrier');await invoke('board_quit_saved');
   }catch(error){if(!notesMode.active)await invoke('notes_release').catch(()=>{});quitting=false;document.body.inert=false;notice('退出前保存失败，请保留当前页面：'+String(error));if(diagnostic==='generation-recovery')await invoke('board_capacity_progress',{result:{step:'quit-error',error:String(error)}});}
   return;
  }
  if(event.type==='show-panel'){if(notesMode.active){await trackBoardWork(switchNotes(false));if(notesMode.active)return;}setPassThrough(false,true);await restorePanel(true);await syncNative()}
+ if(event.type==='shortcut'){await trackBoardWork(runShortcut(event.action));return;}
  if(event.type==='toggle'){if(inkTools?.active){await trackBoardWork(switchInk(false));return;}if(notesMode.active){await trackBoardWork(switchNotes(false));return;}if(open)setPassThrough(!passthrough,true);else{restorePanel(true);if(items.length)showCanvas(true)}syncNativeSoon()}
  if(event.type==='hover'&&passthrough&&open){desktopPeekIds=new Set(event.ids);paintDesktopPeek()}
  if(event.type==='group-blur')groupBlur();
- if(event.type==='display'){panelMotion?.settle();cancelGesture();trackBoardWork(invoke('notes_rehome').then(()=>hints.clear('note-display-error')).catch(error=>hints.set('note-display-error',{priority:40,text:'便签窗口恢复未完成：'+error,actionText:'重试',action:()=>trackBoardWork(invoke('notes_rehome').then(()=>hints.clear('note-display-error')).catch(error=>notice(String(error))))})));syncNativeSoon()}
+ if(event.type==='display'){panelMotion?.settle();cancelGesture();if(notesGeneration)trackBoardWork(invoke('notes_rehome').then(()=>hints.clear('note-display-error')).catch(error=>hints.set('note-display-error',{priority:40,text:'便签窗口恢复未完成：'+error,actionText:'重试',action:()=>trackBoardWork(invoke('notes_rehome').then(()=>hints.clear('note-display-error')).catch(error=>notice(String(error))))})));syncNativeSoon()}
  if(event.type==='error')notice(event.message);
  if(event.type==='enter'){externalDragging=true;restorePanel();document.body.classList.add('file-over');syncNativeSoon()}
  if(event.type==='over'){const factor=window.devicePixelRatio||1;highlight(dropGate.allows()&&!panelMotion?.active?targetAt(event.position.x/factor,event.position.y/factor):null)}
@@ -415,7 +685,7 @@ if(boardCapacity){await new Promise((resolve,reject)=>{const script=document.cre
 if(boardReview||generationRecovery){await new Promise((resolve,reject)=>{const script=document.createElement('script');script.src='board-smoke.js';script.onload=resolve;script.onerror=reject;document.head.append(script)});await quickgenBoardSmoke.seed();await new Promise((resolve,reject)=>{const script=document.createElement('script');script.src='board-review.js';script.onload=resolve;script.onerror=reject;document.head.append(script)});}
 if(boardSmoke){await new Promise((resolve,reject)=>{const script=document.createElement('script');script.src='board-smoke.js';script.onload=resolve;script.onerror=reject;document.head.append(script)});await quickgenBoardSmoke.seed();}
 if(generationRecovery)await invoke('board_capacity_progress',{result:{step:'before-init-storage'}});
-await initStorage();if(generationRecovery)await invoke('board_capacity_progress',{result:{step:'before-restore-notes'}});try{const restoredNotes=await invoke('notes_list');for(const note of restoredNotes.filter(n=>n.deleted))offerUndo(note);for(const note of restoredNotes.filter(n=>n.resident&&!n.deleted))await invoke('note_open',{id:note.id});}catch(error){notice('便签恢复未完成，可重试打开：'+error)}applyTheme(initialConfig.theme);if(diagnostic&&!boardSmoke&&!boardCapacity&&!boardRehearsal&&!boardReview&&items.length){showCanvas(true);setPassThrough(true,true)}syncNativeSoon();
+await initStorage();if(generationRecovery)await invoke('board_capacity_progress',{result:{step:'before-restore-notes'}});await refreshNotesPlugin();applyTheme(initialConfig.theme);if(diagnostic&&!boardSmoke&&!boardCapacity&&!boardRehearsal&&!boardReview&&items.length){showCanvas(true);setPassThrough(true,true)}syncNativeSoon();
 if(generationRecovery){await invoke('board_capacity_progress',{result:{step:'board-ready'}});await new Promise((resolve,reject)=>{const script=document.createElement('script');script.src='generation-recovery.js';script.onload=resolve;script.onerror=reject;document.head.append(script)});quickgenGenerationRecovery.run({items,jobs,cards,simulate,sync:syncDurableTasks,save:()=>persistDurable(),busy:()=>taskSyncBusy,work:()=>taskMirror.imageWork});}
 if(boardReview)quickgenBoardReview.run({items,jobs,cards,simulate,sync:syncDurableTasks,save:()=>persistDurable(),busy:()=>taskSyncBusy});
 if(boardSmoke)quickgenBoardSmoke.run({items,jobs,cards,selection,durable:()=>durable,importFiles,simulate,sync:syncDurableTasks,save:()=>persistDurable(),select:selectImage,hide:hideCanvas,show:showCanvas,busy:()=>taskSyncBusy});
@@ -423,8 +693,14 @@ if(boardCapacity)quickgenBoardCapacity.run({items,jobs,cards,simulate,sync:syncD
 if(diagnostic==='notes-restart'&&(await invoke('storage_status')).isolated){await new Promise((resolve,reject)=>{const script=document.createElement('script');script.src='notes-restart.js';script.onload=resolve;script.onerror=reject;document.head.append(script)});quickgenNotesRestart.run({set:async value=>{await switchNotes(value);if(notesMode.active!==value)throw Error('notes mode transition failed')}});}
 if(diagnostic==='notes-fault'&&(await invoke('storage_status')).isolated){await new Promise((resolve,reject)=>{const script=document.createElement('script');script.src='notes-fault.js';script.onload=resolve;script.onerror=reject;document.head.append(script)});quickgenNotesFault.run();}
 if(diagnostic==='notes-capacity'&&(await invoke('storage_status')).isolated){await new Promise((resolve,reject)=>{const script=document.createElement('script');script.src='notes-capacity.js';script.onload=resolve;script.onerror=reject;document.head.append(script)});quickgenNotesCapacity.run({set:async value=>{await switchNotes(value);if(notesMode.active!==value)throw Error('notes mode transition failed');},active:()=>notesMode.active});}
+if(diagnostic==='tool-protocol'&&(await invoke('storage_status')).isolated){
+ let result;
+ try{await manager('settings');result={ok:true,probe:await invoke('tools_protocol_probe'),flushExit:true};}
+ catch(error){result={ok:false,error:String(error)};}
+ await invoke('board_smoke_finish',{result});
+}
 if(boardRehearsal)quickgenBoardRehearsal.run({durable:()=>durable,restoreError:()=>storageError});
-if(['notes-rich-smoke','notes-rich-capacity'].includes(diagnostic)&&(await invoke('storage_status')).isolated){await new Promise((resolve,reject)=>{const script=document.createElement('script');script.src='notes-rich-validation.js';script.onload=resolve;script.onerror=reject;document.head.append(script)});quickgenNotesRichValidation.run({set:async value=>{await switchNotes(value);if(notesMode.active!==value)throw Error('notes mode transition failed');},ink:async value=>{await switchInk(value);if(inkTools.active!==value)throw Error('ink mode transition failed');}},diagnostic);}
+if(['notes-rich-smoke','notes-rich-capacity'].includes(diagnostic)&&(await invoke('storage_status')).isolated){await new Promise((resolve,reject)=>{const script=document.createElement('script');script.src='notes-rich-validation.js';script.onload=resolve;script.onerror=reject;document.head.append(script)});quickgenNotesRichValidation.run({shortcut:runShortcut,importFiles,show:showCanvas,hide:hideCanvas,items,save:persistDurable,sync:syncNative,state:()=>({open,passthrough,boardBackground,scale}),set:async value=>{await switchNotes(value);if(notesMode.active!==value)throw Error('notes mode transition failed');},ink:async value=>{await switchInk(value);if(inkTools?.active!==value)throw Error('ink mode transition failed');}},diagnostic);}
 
 })().catch(error=>{document.body.inert=false;const el=document.getElementById('notice');el.hidden=false;el.textContent='画板启动失败：'+String(error)});
 

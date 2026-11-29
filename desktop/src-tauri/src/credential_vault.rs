@@ -9,6 +9,9 @@ fn write_encrypted(file:&mut fs::File,bytes:&[u8])->std::io::Result<()>{
  file.write_all(bytes).and_then(|_|file.sync_all())
 }
 pub struct Secret(Vec<u8>);
+pub fn validate_token(token:&[u8])->Result<(),String>{
+ if token.is_empty()||token.len()>4096||!token.iter().all(|b|b.is_ascii_graphic()){return Err("invalid credential value".into())}Ok(())
+}
 impl Secret{pub fn from_bytes(bytes:Vec<u8>)->Self{Self(bytes)} pub fn bytes(&self)->&[u8]{&self.0}}
 impl Drop for Secret{fn drop(&mut self){for byte in &mut self.0{unsafe{std::ptr::write_volatile(byte,0)}}}}
 struct Output(CRYPT_INTEGER_BLOB);
@@ -27,7 +30,7 @@ impl CredentialVault{
   let entropy=format!("QuickGen credential v1|{}|{}",self.root.display(),binding).into_bytes();let key=format!("{:x}.dpapi",Sha256::digest(binding.as_bytes()));Ok((self.root.join(key),entropy))
  }
  pub fn save_new(&self,binding:&str,token:&[u8])->Result<(),String>{
-  if token.is_empty()||token.len()>4096||!token.iter().all(|b|b.is_ascii_graphic()){return Err("invalid credential value".into())}
+  validate_token(token)?;
   let(path,entropy)=self.location(binding)?;let encrypted=crypt(token,&entropy,true)?;
   // Exclusive ownership until durable completion. DELETE access lets failure
   // cleanup target this exact newly-created file rather than resolving a path.

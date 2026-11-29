@@ -1,6 +1,23 @@
 //! Host-owned immutable connection versions. Configuration is not authentication.
 use crate::{contracts::{Connection,ConnectionStatus},gateway_profiles::GatewayProfile,credential_vault::{CredentialVault,Secret},resources::ResourceService};
 use rusqlite::OptionalExtension;
+/// New-input convenience only. Persisted profiles and captured task targets
+/// retain the strict origin contract; no old profile is rewritten.
+/// Pure validation: callers can safely report rejection before any write.
+pub fn prepare_gateway_input(mut profile:GatewayProfile,token:&[u8])->Result<GatewayProfile,String>{
+ let mut url=url::Url::parse(profile.base_url.trim()).map_err(|_|"地址格式不正确，请填写完整的 HTTPS 网关地址。")?;
+ if matches!(url.path(),"/v1"|"/v1/"){url.set_path("/");profile.base_url=url.to_string();}
+ else{profile.base_url=profile.base_url.trim().into();}
+ profile.validate().map_err(|error|match error.as_str(){
+  "gateway address must not contain credentials, query or fragment"=>"地址不能包含账号密码、查询参数或片段。",
+  "non-loopback gateways require HTTPS"=>"远程网关必须使用 HTTPS；仅本机地址允许 HTTP。",
+  "gateway address must be an origin without endpoint path"=>"请填写网关根地址或以 /v1 结尾的基础地址，不要填写具体接口路径。",
+  "invalid gateway address"=>"地址格式不正确，请填写完整的 HTTPS 网关地址。",
+  _=>"连接标识或账号名称无效，请使用英文、数字、下划线、点或短横线。",
+ }.to_string())?;
+ crate::credential_vault::validate_token(token).map_err(|_|"访问令牌不能为空，且不能包含空格、换行或中文；请粘贴完整令牌（最多4096字符）。".to_string())?;
+ Ok(profile)
+}
 fn binding(profile:&GatewayProfile,reference:&str)->Result<String,String>{
  serde_json::to_string(&(&profile.connection_id,&profile.profile_id,&profile.account_id,reference)).map_err(|_|"invalid credential binding".into())
 }
@@ -39,7 +56,7 @@ impl ResourceService{
   }Ok(result)
  }
  pub fn configure_gateway(&mut self,profile:GatewayProfile,token:Secret)->Result<Connection,String>{
-  profile.validate()?;
+  let profile=prepare_gateway_input(profile,token.bytes())?;
   if self.gateway_connections()?.iter().any(|c|c.id==profile.connection_id){return Err("connection ID already exists; create a new version".into())}
   // Persist only a reference, with the encrypted credential durable before admission.
   self.save_gateway_profile(&profile)?;
@@ -121,6 +138,29 @@ impl ResourceService{
 }
 #[cfg(test)]mod tests{
  use super::*;
+ #[test]fn new_input_compatibility_does_not_relax_address_security(){
+  let mut p=GatewayProfile{schema_version:1,profile_id:"input".into(),connection_id:"input".into(),account_id:"test".into(),base_url:String::new()};
+  for address in ["https://example.com","https://example.com/","https://example.com/v1","https://example.com/v1/","http://127.0.0.1:3000/v1","http://[::1]:3000/v1/","http://localhost:3000/v1"]{p.base_url=address.into();let saved=prepare_gateway_input(p.clone(),b"synthetic").unwrap();saved.validate().unwrap();assert_eq!(url::Url::parse(&saved.base_url).unwrap().path(),"/");}
+  for address in ["http://example.com/v1","https://user:synthetic@example.com/v1","https://example.com/v1?token=synthetic","https://example.com/v1#synthetic","https://example.com/v1/models","https://example.com/prefix/v1","https://example.com/v2","file:///v1"]{p.base_url=address.into();let error=prepare_gateway_input(p.clone(),b"synthetic").unwrap_err();assert!(!error.contains("synthetic"),"input details must not leak");}
+ }
+ #[test]fn new_connection_accepts_v1_base_without_changing_saved_contract(){
+  let root=std::env::temp_dir().join(format!("quickgen-v1-input-{}-{}",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+  let mut host=ResourceService::open(&root).unwrap();
+  let profile=GatewayProfile{schema_version:1,profile_id:"profile-v1".into(),connection_id:"connection-v1".into(),account_id:"test".into(),base_url:"https://example.com:8443/v1/".into()};
+  host.configure_gateway(profile,Secret::from_bytes(b"synthetic-only".to_vec())).unwrap();
+  let saved=host.gateway_profile("profile-v1").unwrap();assert_eq!(saved.base_url,"https://example.com:8443/");saved.validate().unwrap();
+  drop(host);let host=ResourceService::open(&root).unwrap();assert_eq!(host.gateway_profile("profile-v1").unwrap(),saved);assert_eq!(host.gateway_connections().unwrap().len(),1);
+  drop(host);std::fs::remove_dir_all(root).unwrap();
+ }
+ #[test]fn invalid_new_connection_token_leaves_no_profile_or_credential(){
+  let root=std::env::temp_dir().join(format!("quickgen-invalid-input-{}-{}",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+  let mut host=ResourceService::open(&root).unwrap();
+  let profile=GatewayProfile{schema_version:1,profile_id:"invalid-input".into(),connection_id:"invalid-input".into(),account_id:"test".into(),base_url:"https://example.com".into()};
+  for token in [b"".as_slice(),b"synthetic token",b"synthetic\n"]{assert!(host.configure_gateway(profile.clone(),Secret::from_bytes(token.to_vec())).is_err());}
+  assert!(host.gateway_profile("invalid-input").is_err(),"rejected input must not persist a profile");assert!(host.gateway_connections().unwrap().is_empty());
+  assert!(!host.root.join("credentials").exists(),"validation must precede opening the vault");
+  drop(host);std::fs::remove_dir_all(root).unwrap();
+ }
  #[test]fn credential_rotation_preserves_identity_and_rejects_stale_authentication(){
   let root=std::env::temp_dir().join(format!("quickgen-rotation-{}-{}",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
   let mut host=ResourceService::open(&root).unwrap();let profile=GatewayProfile{schema_version:1,profile_id:"p".into(),connection_id:"c".into(),account_id:"same-account".into(),base_url:"http://127.0.0.1:1".into()};

@@ -120,6 +120,12 @@ fn exchange(profile:&GatewayProfile,secret:Secret,edit:Option<&crate::image_prot
    if ok{assert_eq!(result.unwrap(),vec!["image-test"])}else{assert!(!result.unwrap_err().contains("synthetic-only"));}
   }
  }
+ #[test]fn v1_input_discovers_models_at_exactly_one_version_prefix(){
+  let(mut profile,worker)=response("200 OK",r#"{"data":[{"id":"synthetic-model"}]}"#,"");profile.base_url.push_str("/v1/");
+  let profile=crate::gateway_connections::prepare_gateway_input(profile,b"synthetic-only").unwrap();
+  assert_eq!(discover(&profile,Secret::from_bytes(b"synthetic-only".to_vec())).unwrap(),vec!["synthetic-model"]);
+  let request=worker.join().unwrap();assert!(request.starts_with("GET /v1/models HTTP/1.1"));assert!(!request.contains("/v1/v1/"));
+ }
  #[test]fn oversized_response_is_rejected_before_parsing(){
   let body="x".repeat(1024*1024+1);let(profile,worker)=response("200 OK",&body,"");
   assert_eq!(discover(&profile,Secret::from_bytes(b"synthetic-only".to_vec())).unwrap_err(),"model response exceeds size limit");worker.join().unwrap();

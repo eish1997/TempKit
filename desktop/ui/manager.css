@@ -34,3 +34,8 @@ button:not(:disabled):active{opacity:.7}
 textarea.model-id{width:100%;height:auto;min-height:48px;max-height:120px;overflow-wrap:anywhere;white-space:pre-wrap;user-select:text;margin:4px 0}
 
 #binding-old-draft{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;user-select:text}#binding-conflict button{white-space:normal;max-width:100%;margin:4px 0;text-align:left}
+.tool-list{display:grid;gap:8px;margin-bottom:10px}
+.tool-list [data-tool]{display:flex;flex-wrap:wrap;align-items:center;gap:5px;padding:8px;border:1px solid var(--border);border-radius:var(--ui-radius);min-width:0}
+.tool-list .tool-summary{flex:1 0 100%;overflow-wrap:anywhere;color:var(--muted)}
+.tool-list .tool-summary strong{color:var(--text)}
+.tool-list [data-tool]>div:not(.tool-summary){display:flex;flex-wrap:wrap;gap:5px}

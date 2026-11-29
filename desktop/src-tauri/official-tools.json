@@ -1,0 +1,143 @@
+[
+  {
+    "id": "ink",
+    "version": "1.0.4",
+    "hostApi": 1,
+    "entry": "ink.html",
+    "contributions": {
+      "panel": {
+        "label": "画笔",
+        "icon": "pencil",
+        "action": "toggle",
+        "contextAction": "clear"
+      },
+      "actions": [
+        "toggle",
+        "clear",
+        "color",
+        "width"
+      ],
+      "services": [
+        "theme",
+        "ink-session"
+      ],
+      "shortcut": {
+        "action": "ink",
+        "modifiers": 1,
+        "key": 87
+      }
+    },
+    "sha256": "dded496a41c9e6d53563954ea593e439455f83a30e47b1f51f799c83114af341",
+    "files": {
+      "ink.html": "51b49eedc8d976707418d974602754fa68861386d4619361ef6f57dfd3eabf2a",
+      "ink.css": "3356ac8b61686fe609ff4aaada2596ebeb98ec4a2bfd9d1b8daeca5be9e078a8",
+      "ink.js": "6e0a76113241fab292502b198335ed66da7345c89715204e7d73736d225c51ec",
+      "ink-colors.js": "4f490e027d45883bb550421874560b8cf55c1e61ebb880a251c596d8abd53dd7",
+      "ink-geometry.js": "66678590e248cc20794e8297d1cf36d1fb61a307ac72da2897a962e8f7991c04",
+      "ink-tools.css": "72289be1bb019fb01f1bd4035b6b3d3f420de78cc9249b35e9216ea0941886dc",
+      "pencil-cursor.png": "8bc4a81fadeaf603f113e3dcbc1efb0811b31dc09c05e069cc6b98a2a3ffe7a3",
+      "pencil-eraser-cursor.png": "4de8a2d3dc764bd5067da507cf9ad2206ea560ecad63a7b19a2fb60ece088377",
+      "pencil-grip-cursor.png": "40ab8a17b8a1be8f7b7f278b01fc53c4e04e87991d59de505af833d92e6d1fcc",
+      "panel-options.json": "268a3495e494a72d57e00d7bf53c43bf02915260d68b714e2673e886dc1a4e78"
+    }
+  },
+  {
+    "id": "notes",
+    "version": "1.0.4",
+    "hostApi": 1,
+    "entry": "note.html",
+    "contributions": {
+      "panel": {
+        "label": "便签",
+        "icon": "sticky-note",
+        "action": "overview",
+        "contextAction": "create"
+      },
+      "actions": [
+        "overview",
+        "create",
+        "focus-recent"
+      ],
+      "services": [
+        "theme",
+        "notes"
+      ],
+      "shortcut": {
+        "action": "note",
+        "modifiers": 1,
+        "key": 83
+      }
+    },
+    "sha256": "8a31cd9a6b397e42b31a093db7a3b331e2b1a254c9644f2fc4c42df005d385d6",
+    "files": {
+      "note.html": "75034333abf6b7b411bd3b4cf5b89e50af3d5f122fe6c7ccbf6d58283974f3c0",
+      "note.css": "92567081c01dede86f8f9eea76db8c596e242061fca89e2742eba6421e84ce27",
+      "note.js": "3c09870a4dd96af2a10f07ec98ee60d0d4b9c28d2c4e07b24f8737e6ce1415ad",
+      "note-appearance.css": "594493eca962d16d1f6fb1c4346226b4c1c1796809ff777b1f29d2077d5e55e6",
+      "note-appearance.js": "2a2df66c801a72f6d03ae1bfb0c76d37cb42f32821af9b6fbc489df608dae9c1",
+      "note-editor.bundle.js": "ea8b452324ce9913490823442830f6a1902a376001b3ffb28dcb61bada81e22c",
+      "note-editor.css": "5837ed305fa5764672214e2e92cf258de158c2298831cb760be8d07b80b0fb4e",
+      "note-icons.js": "989ff591fce762a921fcaa7357f5e30b968dcff964f21b949089ac03fec554ee",
+      "notes-overview.js": "1c82ff0a9a54882fbc049f13d5859f328f7334764d6fdc27daf169c86eead371",
+      "board-notes.css": "cf22761c36fe501cfa29c2bfdd86927ce3d1b02b8587b26698b7508f29af2173",
+      "notes-panel.html": "c1ef95b4900d107e4b59170c3d7bdf02f9fda39aaea7d1d37714cd4db61c0b02",
+      "notes-panel.js": "c6a41ba8a0a686f79ce2971b0c295203a82e11e9f4f848bac393c32c342d0a01",
+      "notes-panel.css": "010a479fd954aae4be7fe6319fe85342f5ce7ec07e25f4a8cf94793a541c858c",
+      "license-lucide-static.txt": "1e7290b35280a048667bbf0ebabac1c7fd52a75300e8b2946ac165715997f2bc",
+      "license-orderedmap.txt": "869c30f368eb08735e779027b9f4bc9fea2f39624351856aebe42741f0bc0884",
+      "license-prosemirror-commands.txt": "ef0b452ced6304db2ce78ca66de1fc7b97bab05bc1750c95df359ed3fe1d65c8",
+      "license-prosemirror-history.txt": "ef0b452ced6304db2ce78ca66de1fc7b97bab05bc1750c95df359ed3fe1d65c8",
+      "license-prosemirror-inputrules.txt": "ef0b452ced6304db2ce78ca66de1fc7b97bab05bc1750c95df359ed3fe1d65c8",
+      "license-prosemirror-keymap.txt": "ef0b452ced6304db2ce78ca66de1fc7b97bab05bc1750c95df359ed3fe1d65c8",
+      "license-prosemirror-model.txt": "ef0b452ced6304db2ce78ca66de1fc7b97bab05bc1750c95df359ed3fe1d65c8",
+      "license-prosemirror-schema-list.txt": "ef0b452ced6304db2ce78ca66de1fc7b97bab05bc1750c95df359ed3fe1d65c8",
+      "license-prosemirror-state.txt": "ef0b452ced6304db2ce78ca66de1fc7b97bab05bc1750c95df359ed3fe1d65c8",
+      "license-prosemirror-transform.txt": "ef0b452ced6304db2ce78ca66de1fc7b97bab05bc1750c95df359ed3fe1d65c8",
+      "license-prosemirror-view.txt": "ef0b452ced6304db2ce78ca66de1fc7b97bab05bc1750c95df359ed3fe1d65c8",
+      "license-rope-sequence.txt": "530424aebdd0e73f53238d1f89df250057bc8d8ce090cf5954197fadce5bf226",
+      "license-w3c-keyname.txt": "869c30f368eb08735e779027b9f4bc9fea2f39624351856aebe42741f0bc0884"
+    }
+  },
+  {
+    "id": "ink",
+    "version": "1.0.5",
+    "hostApi": 1,
+    "entry": "ink.html",
+    "contributions": {
+      "panel": {
+        "label": "画笔",
+        "icon": "pencil",
+        "action": "toggle",
+        "contextAction": "clear"
+      },
+      "actions": [
+        "toggle",
+        "clear",
+        "color",
+        "width"
+      ],
+      "services": [
+        "theme",
+        "ink-session"
+      ],
+      "shortcut": {
+        "action": "ink",
+        "modifiers": 1,
+        "key": 87
+      }
+    },
+    "sha256": "11149484530ab7c54085fc187b9186f9380cbfe86a2528fcc4df6973c9e916c4",
+    "files": {
+      "ink.html": "4fc34c1094f8666bf81a3370c36cde45d4d0d2cc8a8ba40a9c505a97a869857b",
+      "ink.css": "f852ca0549af908bceeb18fbd0e5f2cb95c825769b919fe1266e9fef5cc44c6a",
+      "ink.js": "65c0ef66a082c9a8a9aa84564db7ff7996cf24df2b76eba0d9391889d3457121",
+      "ink-colors.js": "4f490e027d45883bb550421874560b8cf55c1e61ebb880a251c596d8abd53dd7",
+      "ink-geometry.js": "757dc48c761d41c6964a92442471e623ec8fc342ca0f88a89af2a11049df09aa",
+      "ink-tools.css": "72289be1bb019fb01f1bd4035b6b3d3f420de78cc9249b35e9216ea0941886dc",
+      "pencil-cursor.png": "8bc4a81fadeaf603f113e3dcbc1efb0811b31dc09c05e069cc6b98a2a3ffe7a3",
+      "pencil-eraser-cursor.png": "4de8a2d3dc764bd5067da507cf9ad2206ea560ecad63a7b19a2fb60ece088377",
+      "pencil-grip-cursor.png": "40ab8a17b8a1be8f7b7f278b01fc53c4e04e87991d59de505af833d92e6d1fcc",
+      "panel-options.json": "268a3495e494a72d57e00d7bf53c43bf02915260d68b714e2673e886dc1a4e78"
+    }
+  }
+]

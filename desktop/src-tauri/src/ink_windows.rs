@@ -1,4 +1,5 @@
 //! One ephemeral annotation surface per physical monitor, owned by this host.
+use crate::board::refresh_window_regions as refresh_regions;
 use std::{collections::{BTreeMap,BTreeSet},sync::{Mutex,atomic::{AtomicBool,AtomicU64,Ordering}}};
 use tauri::{Emitter,Manager};
 use serde::Serialize;
@@ -26,7 +27,7 @@ fn diagnostics()->Result<(),String>{if crate::runtime_paths::isolated().is_none(
 }
 #[cfg(feature="desktop-diagnostics")]
 fn translation_probe(app:&tauri::AppHandle)->Result<serde_json::Value,String>{
- use quickgen_desktop::ink_session::Content;let host=app.state::<InkHost>();let screen=host.screens.lock().map_err(|e|e.to_string())?.values().next().cloned().ok_or("no ink surface")?;let window=app.get_webview_window(&screen.label).ok_or("missing ink window")?;let main=app.get_webview_window("main").ok_or("missing main")?;
+ use quickgen_desktop::ink_session::Content;let host=app.state::<InkHost>();let primary=app.primary_monitor().map_err(|e|e.to_string())?.ok_or("no primary monitor")?;let key=primary.name().cloned().unwrap_or_else(||format!("monitor-{}-{}",primary.position().x,primary.position().y));let screen=host.screens.lock().map_err(|e|e.to_string())?.values().find(|screen|screen.key==key).cloned().ok_or("no seeded primary ink surface")?;let window=app.get_webview_window(&screen.label).ok_or("missing ink window")?;let main=app.get_webview_window("main").ok_or("missing main")?;
  let entries=host.session.lock().map_err(|e|e.to_string())?.snapshot_for(Some(&screen.key)).objects;
  for(index,is_text)in [false,true].into_iter().enumerate(){let original=entries.iter().find(|e|matches!(e.item.content,Content::Text{..})==is_text).ok_or("missing translation fixture")?.clone();let(epoch,revision)={let s=host.session.lock().map_err(|e|e.to_string())?;(s.epoch,s.revision)};
   if ink_mutate(main.clone(),format!("move-forbidden-{index}"),1,epoch,revision,Mutation::Translate{object:original.item.clone(),dx:12.,dy:8.}).is_ok(){return Err("main bypassed surface ownership".into())}
@@ -36,6 +37,23 @@ fn translation_probe(app:&tauri::AppHandle)->Result<serde_json::Value,String>{
   let(epoch,revision)={let s=host.session.lock().map_err(|e|e.to_string())?;(s.epoch,s.revision)};ink_mutate(window.clone(),format!("move-undo-{index}"),1,epoch,revision,Mutation::Undo)?;
   if host.session.lock().map_err(|e|e.to_string())?.snapshot_for(Some(&screen.key)).objects!=entries{return Err("translation undo did not restore scene".into())}
  }Ok(serde_json::json!({"strokeAndText":true,"singleUndo":true,"lostReplyReceipt":true,"surfaceOwnership":true,"physicalMiddleButton":false}))
+}
+#[cfg(feature="desktop-diagnostics")]
+fn check_native_frame(window:&tauri::WebviewWindow,screen:&Screen)->Result<(),String>{
+ use windows::Win32::{Foundation::{POINT,RECT},Graphics::Gdi::*,UI::WindowsAndMessaging::*};
+ let hwnd=window.hwnd().map_err(|e|e.to_string())?;
+ // Exercise the real Tao/WebView window's non-client redraw path on the
+ // isolated desktop, after each active/inactive input-mode transition.
+ window.set_title("QuickGen · 桌面画笔").map_err(|e|e.to_string())?;
+ unsafe{
+  SetWindowPos(hwnd,None,0,0,0,0,SWP_NOACTIVATE|SWP_NOMOVE|SWP_NOSIZE|SWP_NOZORDER|SWP_FRAMECHANGED).map_err(|e|e.to_string())?;
+  if !RedrawWindow(Some(hwnd),None,None,RDW_FRAME|RDW_INVALIDATE|RDW_UPDATENOW).as_bool(){return Err("ink frame redraw failed".into())}
+  let style=GetWindowLongW(hwnd,GWL_STYLE) as u32;let ex=GetWindowLongW(hwnd,GWL_EXSTYLE) as u32;
+  if style&WS_OVERLAPPEDWINDOW.0!=0||ex&(WS_EX_WINDOWEDGE.0|WS_EX_CLIENTEDGE.0|WS_EX_DLGMODALFRAME.0|WS_EX_STATICEDGE.0)!=0{return Err("ink native caption/frame returned".into())}
+  let mut client=RECT::default();GetClientRect(hwnd,&mut client).map_err(|e|e.to_string())?;let mut origin=POINT::default();if !ClientToScreen(hwnd,&mut origin).as_bool(){return Err("ink client origin unavailable".into())}
+  if client.right!=screen.width as i32||client.bottom!=screen.height as i32||origin.x!=screen.x||origin.y!=screen.y{return Err("ink client coordinates shifted by native frame".into())}
+ }
+ Ok(())
 }
 #[cfg(feature="desktop-diagnostics")]
 fn layer_probe(app:&tauri::AppHandle)->Result<serde_json::Value,String>{
@@ -48,6 +66,7 @@ fn layer_probe(app:&tauri::AppHandle)->Result<serde_json::Value,String>{
  }
  refresh_regions(app)?;let exclusions=crate::board::annotation_exclusions(app)?;let screens=app.state::<InkHost>().screens.lock().map_err(|e|e.to_string())?.clone();let owned:Vec<_>=restore.0.iter().map(|r|r.0).collect();let mut note_points=0;let mut control_points=0;let mut board_points=0;
  for(label,screen)in screens{let window=app.get_webview_window(&label).ok_or("missing ink window")?;let hwnd=window.hwnd().map_err(|e|e.to_string())?;if !crate::ink_occlusion::above_owned(hwnd,&owned)?{return Err("ink is below a QuickGen window".into())}
+  check_native_frame(&window,&screen)?;
   let region=Region::rect(0,0,0,0)?;if unsafe{GetWindowRgn(hwnd,region.0)}.0==0{return Err("missing native ink region".into())}
   let inside=|x:i32,y:i32|x>=screen.x&&y>=screen.y&&x<screen.x+screen.width as i32&&y<screen.y+screen.height as i32;
   let protected=|x:i32,y:i32|exclusions.iter().any(|r|x as f64>=r.x&&y as f64>=r.y&&(x as f64)<r.x+r.width&&(y as f64)<r.y+r.height);
@@ -57,7 +76,7 @@ fn layer_probe(app:&tauri::AppHandle)->Result<serde_json::Value,String>{
  }
  if note_points==0||board_points==0||control_points==0{return Err("native layer probe did not cover all required areas".into())}
  if foreground!=unsafe{GetForegroundWindow()}{return Err("raising ink stole foreground focus".into())}
- Ok(serde_json::json!({"aboveNotesAndBoard":true,"notePoints":note_points,"boardPoints":board_points,"accessibleControlPoints":control_points,"foregroundUnchanged":true,"physicalInputTest":false}))
+ Ok(serde_json::json!({"aboveNotesAndBoard":true,"notePoints":note_points,"boardPoints":board_points,"accessibleControlPoints":control_points,"foregroundUnchanged":true,"nativeFrameAbsentAfterRedraw":true,"clientCoordinatesUnchanged":true,"physicalInputTest":false}))
 }
 pub fn active(app:&tauri::AppHandle)->bool{app.try_state::<InkHost>().and_then(|h|h.session.lock().ok().map(|s|s.active)).unwrap_or(false)}
 fn authorized(window:&tauri::WebviewWindow)->Result<(),String>{if window.label()=="main"||window.label().starts_with("ink-"){Ok(())}else{Err("annotation window only".into())}}
@@ -73,12 +92,21 @@ fn broadcast(app:&tauri::AppHandle)->Result<(),String>{let channels=app.state::<
 #[tauri::command]pub fn ink_mutate(window:tauri::WebviewWindow,stream:String,sequence:u64,epoch:u64,revision:u64,mutation:Mutation)->Result<serde_json::Value,String>{
  authorized(&window)?;let host=window.state::<InkHost>();let screen=host.screens.lock().map_err(|e|e.to_string())?.get(window.label()).cloned();
  {let mut session=host.session.lock().map_err(|e|e.to_string())?;
+  if !crate::tool_windows::may_invoke(&window.state::<crate::tool_windows::Runtime>(),window.label(),"ink_mutate"){return Err("工具窗口已结束编辑".into())}
   match &mutation{
    Mutation::Add{object}|Mutation::Replace{object}|Mutation::Translate{object,..}=>{if !screen.as_ref().is_some_and(|s|s.key==object.monitor){return Err("wrong annotation monitor".into())}},
    Mutation::Erase{ids}=>{let screen=screen.as_ref().ok_or("ink surface required")?;if !session.ids_belong_to(ids,&screen.key){return Err("wrong annotation monitor".into())}},
-   Mutation::Undo|Mutation::Redo=>{},
+   Mutation::Viewport{monitor,..}=>{if !screen.as_ref().is_some_and(|s|&s.key==monitor){return Err("wrong annotation monitor".into())}},
+   Mutation::Width{..}|Mutation::Undo|Mutation::Redo=>{},
    Mutation::Clear=>return Err("clear requires main flush barrier".into()),
-  }session.mutate_once(&format!("{}-{stream}",window.label()),sequence,epoch,revision,mutation)?;
+  }
+  if matches!(&mutation,Mutation::Width{..}){
+   // Commit the preference before publishing the receipt. A failed write must
+   // leave both the authoritative style and retry sequence untouched.
+   let mut next=session.clone();next.mutate_once(&format!("{}-{stream}",window.label()),sequence,epoch,revision,mutation)?;
+   if next.style!=session.style{crate::storage::save_config(window.app_handle().clone(),"ink".into(),serde_json::to_value(&next.style).map_err(|e|e.to_string())?)?;}
+   *session=next;
+  }else{session.mutate_once(&format!("{}-{stream}",window.label()),sequence,epoch,revision,mutation)?;}
  }broadcast(window.app_handle())?;snapshot_for(window.app_handle(),window.label())
 }
 // Clear after every renderer has committed its pending gesture. Keep the receipt
@@ -89,8 +117,27 @@ fn broadcast(app:&tauri::AppHandle)->Result<(),String>{let channels=app.state::<
   {let mut s=host.session.lock().map_err(|e|e.to_string())?;let(epoch,revision)=(s.epoch,s.revision);s.mutate_once(&format!("clear-{stream}"),sequence,epoch,revision,Mutation::Clear)?;}broadcast(&app)?;snapshot_for(&app,"main")
  }.await;host.transition.store(false,Ordering::SeqCst);if let Err(error)=refresh_regions(&app){emergency_stop(&app);return Err(error)}result
 }
+#[tauri::command]pub fn ink_color(window:tauri::WebviewWindow,index:usize)->Result<serde_json::Value,String>{
+ let host=window.state::<InkHost>();
+ if window.label()!="main"&&!host.screens.lock().map_err(|e|e.to_string())?.values().any(|screen|screen.label==window.label()){return Err("annotation surface only".into())}
+ let color=quickgen_desktop::ink_session::COLORS.get(index).ok_or("invalid ink color key")?;
+ if host.transition.load(Ordering::SeqCst){return Err("画笔正在切换，请稍后重试".into())}
+ {let mut session=host.session.lock().map_err(|e|e.to_string())?;if !session.active{return Err("画笔未开启".into())}let mut style=session.style.clone();style.color=(*color).into();style.validate()?;
+ crate::storage::save_config(window.app_handle().clone(),"ink".into(),serde_json::to_value(&style).map_err(|e|e.to_string())?)?;session.set_style(style)?;}
+ broadcast(window.app_handle())?;snapshot_for(window.app_handle(),window.label())
+}
 #[tauri::command]pub fn ink_style(window:tauri::WebviewWindow,style:Style)->Result<serde_json::Value,String>{if window.label()!="main"{return Err("main only".into())}style.validate()?;crate::storage::save_config(window.app_handle().clone(),"ink".into(),serde_json::to_value(&style).map_err(|e|e.to_string())?)?;window.state::<InkHost>().session.lock().map_err(|e|e.to_string())?.set_style(style)?;broadcast(window.app_handle())?;snapshot_for(window.app_handle(),window.label())}
-#[tauri::command]pub fn ink_flush_ack(window:tauri::WebviewWindow,token:u64,error:Option<String>)->Result<(),String>{if !window.label().starts_with("ink-"){return Err("ink only".into())}let host=window.state::<InkHost>();let mut pending=host.pending.lock().map_err(|e|e.to_string())?;let row=pending.get_mut(&token).and_then(|r|r.get_mut(window.label())).ok_or("no pending annotation flush")?;if row.is_some(){return Err("duplicate annotation flush".into())}*row=Some(error.map_or(Ok(()),Err));Ok(())}
+#[tauri::command]
+pub fn ink_flush_ack(window:tauri::WebviewWindow,token:u64,error:Option<String>)->Result<(),String>{
+ if !window.label().starts_with("ink-"){return Err("ink only".into())}
+ let host=window.state::<InkHost>();
+ let mut pending=host.pending.lock().map_err(|e|e.to_string())?;
+ let row=pending.get_mut(&token).and_then(|r|r.get_mut(window.label())).ok_or("no pending annotation flush")?;
+ if row.is_some(){return Err("duplicate annotation flush".into())}
+ if error.is_none(){window.state::<crate::tool_windows::Runtime>().flush_acknowledged(window.label(),crate::tool_registry::ToolId::Ink)?;}
+ *row=Some(error.map_or(Ok(()),Err));
+ Ok(())
+}
 fn flush(app:&tauri::AppHandle)->Result<(),String>{
  let host=app.state::<InkHost>();let ready=host.ready.lock().map_err(|e|e.to_string())?.clone();let token=host.next.fetch_add(1,Ordering::Relaxed);let labels:Vec<_>=app.webview_windows().keys().filter(|id|id.starts_with("ink-")&&ready.contains(*id)).cloned().collect();
  host.pending.lock().map_err(|e|e.to_string())?.insert(token,labels.iter().map(|id|(id.clone(),None)).collect());
@@ -98,7 +145,81 @@ fn flush(app:&tauri::AppHandle)->Result<(),String>{
 }
 pub fn release_capture(app:&tauri::AppHandle)->Result<(),String>{let mut failures=vec![];for(label,window)in app.webview_windows(){if label.starts_with("ink-"){if let Err(e)=window.set_ignore_cursor_events(true){let _=window.hide();failures.push(e.to_string());}}}if failures.is_empty(){Ok(())}else{Err(failures.join("; "))}}
 pub fn emergency_stop(app:&tauri::AppHandle){if let Some(host)=app.try_state::<InkHost>(){if let Ok(mut session)=host.session.lock(){session.set_active(false);}let _=release_capture(app);let _=broadcast(app);}}
-pub fn forget_window(app:&tauri::AppHandle,label:&str){if let Some(host)=app.try_state::<InkHost>(){if let Ok(mut ready)=host.ready.lock(){ready.remove(label);}if let Ok(mut channels)=host.channels.lock(){channels.remove(label);}}emergency_stop(app);}
+pub fn forget_window(app:&tauri::AppHandle,label:&str){
+ let Some(host)=app.try_state::<InkHost>() else{return};
+ let was_live=host.screens.lock().map(|mut screens|screens.remove(label).is_some()).unwrap_or(true);
+ if let Ok(mut ready)=host.ready.lock(){ready.remove(label);}
+ if let Ok(mut channels)=host.channels.lock(){channels.remove(label);}
+ if was_live{emergency_stop(app);}
+}
+
+pub fn disable_status(app: &tauri::AppHandle) -> Result<serde_json::Value,String> {
+    let host = app.state::<InkHost>();
+    let session = host.session.lock().map_err(|e| e.to_string())?;
+    Ok(serde_json::json!({"hasMarks":!session.is_empty(),"revision":session.revision}))
+}
+
+#[tauri::command]
+pub async fn tools_flush_ink(window: tauri::WebviewWindow) -> Result<(),String> {
+    if window.label()!="main"{return Err("仅主面板可以请求退出保存".into())}
+    if window.state::<crate::tool_windows::Runtime>().ink_generation()!=0 {
+        ink_set_active(window,false).await?;
+    }
+    Ok(())
+}
+
+pub fn disable_plugin(app: &tauri::AppHandle, root: &std::path::Path, expected: u64,
+    clear_revision: Option<u64>) -> Result<crate::tool_registry::ToolRecord,String> {
+    use crate::tool_registry::{Change,ToolId};
+    let id = ToolId::Ink;
+    let host = app.state::<InkHost>();
+    let runtime = app.state::<crate::tool_windows::Runtime>();
+    if host.transition.swap(true, Ordering::SeqCst) { return Err("画笔切换正在进行".into()); }
+    let result = (|| {
+        // An editor can publish its HWND before its ready IPC arrives. Let that
+        // initialization finish while its generation still accepts the handshake.
+        let windows:Vec<_> = app.webview_windows().into_iter()
+            .filter(|(label,_)|label.starts_with("ink-qgtool-")).collect();
+        let deadline=std::time::Instant::now()+std::time::Duration::from_secs(2);
+        loop {
+            let all_ready={
+                let ready=host.ready.lock().map_err(|e|e.to_string())?;
+                windows.iter().all(|(label,_)|ready.contains(label))
+            };
+            if all_ready{break}
+            if std::time::Instant::now()>=deadline{return Err("画笔窗口仍在准备，请稍后重试".into())}
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let ticket = runtime.begin_drain(id)?;
+        let saved = (|| {
+            release_capture(app)?;
+            flush(app)?;
+            let session = host.session.lock().map_err(|e|e.to_string())?;
+            if !session.is_empty() && clear_revision != Some(session.revision) {
+                return Err("请确认清除本次临时标注后停用".into());
+            }
+            let record = crate::storage::update_tool_dir(root, id, expected, Change::Enabled(false))?;
+            Ok((record,windows))
+        })();
+        let (record,windows) = match saved {
+            Ok(result) => result,
+            Err(error) => {runtime.finish_drain(id,ticket,false)?;return Err(error)}
+        };
+        runtime.finish_drain(id,ticket,true)?;
+        host.screens.lock().map_err(|e|e.to_string())?.clear();
+        host.channels.lock().map_err(|e|e.to_string())?.clear();
+        host.frames.lock().map_err(|e|e.to_string())?.clear();
+        *host.session.lock().map_err(|e|e.to_string())? = Session::default();
+        let mut failures=Vec::new();
+        for (_,window) in windows { if let Err(e)=window.destroy(){failures.push(e.to_string());} }
+        if !failures.is_empty(){return Err(format!("画笔已停用，关闭窗口待重试：{}",failures.join("、")))}
+        host.ready.lock().map_err(|e|e.to_string())?.clear();
+        Ok(record)
+    })();
+    host.transition.store(false, Ordering::SeqCst);
+    if result.is_err(){refresh_regions(app)?;}
+    result
+}
 async fn ui_refresh(app:tauri::AppHandle)->Result<(),String>{let(tx,rx)=std::sync::mpsc::sync_channel(1);let cloned=app.clone();app.run_on_main_thread(move||{let _=tx.send(refresh(&cloned));}).map_err(|e|e.to_string())?;tauri::async_runtime::spawn_blocking(move||rx.recv_timeout(std::time::Duration::from_secs(8)).map_err(|e|e.to_string())?).await.map_err(|e|e.to_string())?}
 #[tauri::command]pub async fn ink_set_active(window:tauri::WebviewWindow,enabled:bool)->Result<serde_json::Value,String>{
  authorized(&window)?;if enabled&&window.label()!="main"{return Err("main opens annotation mode".into())}let app=window.app_handle().clone();let host=app.state::<InkHost>();if host.transition.swap(true,Ordering::SeqCst){return Err("画笔切换正在进行".into())}
@@ -115,12 +236,14 @@ async fn ui_refresh(app:tauri::AppHandle)->Result<(),String>{let(tx,rx)=std::syn
 // visible, and never accumulate callbacks if the UI thread is occupied.
 pub fn queue_region_refresh(app:&tauri::AppHandle){let Some(host)=app.try_state::<InkHost>()else{return};if !host.session.lock().map(|s|s.active||!s.is_empty()).unwrap_or(false)||host.refresh_queued.swap(true,Ordering::SeqCst){return}let cloned=app.clone();if app.run_on_main_thread(move||{if let Err(error)=refresh_regions(&cloned){emergency_stop(&cloned);let _=cloned.emit_to("main","ink-error",serde_json::json!({"id":"native-region","error":error}));}if let Some(host)=cloned.try_state::<InkHost>(){host.refresh_queued.store(false,Ordering::SeqCst);}}).is_err(){host.refresh_queued.store(false,Ordering::SeqCst);}}
 pub fn refresh(app:&tauri::AppHandle)->Result<(),String>{
+ let runtime=app.state::<crate::tool_windows::Runtime>();
+ let Some((generation,package))=runtime.active(crate::tool_registry::ToolId::Ink) else{return Ok(())};
  let host=app.state::<InkHost>();let (active,has_objects)={let session=host.session.lock().map_err(|e|e.to_string())?;(session.active,!session.is_empty())};if !active&&!has_objects&&host.screens.lock().map_err(|e|e.to_string())?.is_empty(){return Ok(())}
  let mut connected=BTreeSet::new();let mut changed=false;
  for monitor in app.available_monitors().map_err(|e|e.to_string())?{
-  let origin=monitor.position();let area=monitor.work_area();let scale=monitor.scale_factor();let key=monitor.name().cloned().unwrap_or_else(||format!("monitor-{}-{}",origin.x,origin.y));let label=format!("ink-{:x}",Sha256::digest(key.as_bytes()));let label=label[..20].to_string();connected.insert(label.clone());
+  let origin=monitor.position();let area=monitor.work_area();let scale=monitor.scale_factor();let key=monitor.name().cloned().unwrap_or_else(||format!("monitor-{}-{}",origin.x,origin.y));let digest=format!("{:x}",Sha256::digest(key.as_bytes()));let label=format!("ink-qgtool-{generation}-{}",&digest[..16]);connected.insert(label.clone());
   let screen=Screen{key,label:label.clone(),x:area.position.x,y:area.position.y,width:area.size.width,height:area.size.height,scale,offset_x:(area.position.x-origin.x)as f64/scale,offset_y:(area.position.y-origin.y)as f64/scale};let previous=host.screens.lock().map_err(|e|e.to_string())?.insert(label.clone(),screen.clone());
-  let existing=app.get_webview_window(&label);if existing.is_none(){host.ready.lock().map_err(|e|e.to_string())?.remove(&label);let builder=tauri::WebviewWindowBuilder::new(app,&label,tauri::WebviewUrl::App(format!("ink.html?id={label}").into())).title("QuickGen · 桌面画笔").transparent(true).background_color(tauri::window::Color(0,0,0,0)).decorations(false).shadow(false).resizable(false).always_on_top(true).skip_taskbar(true).visible(false);let builder=if let Some(root)=crate::runtime_paths::isolated(){builder.data_directory(root.join("webview"))}else{builder};let window=builder.build().map_err(|e|e.to_string())?;quickgen_desktop::overlay_window::install(window.hwnd().map_err(|e|e.to_string())?)?;window.set_ignore_cursor_events(true).map_err(|e|e.to_string())?;changed=true;}
+  let existing=app.get_webview_window(&label);if existing.is_none(){host.ready.lock().map_err(|e|e.to_string())?.remove(&label);runtime.bind_surface(crate::tool_registry::ToolId::Ink,generation,&label)?;let path=format!("/{label}/{}",package.info.entry);let url=tauri::Url::parse(&format!("http://qgtool.localhost{path}?id={label}")).map_err(|e|e.to_string())?;let builder=tauri::WebviewWindowBuilder::new(app,&label,tauri::WebviewUrl::CustomProtocol(url)).on_navigation(move|url|url.scheme()=="http"&&url.host_str()==Some("qgtool.localhost")&&url.port().is_none()&&url.path()==path).title("QuickGen · 桌面画笔").transparent(true).background_color(tauri::window::Color(0,0,0,0)).decorations(false).shadow(false).resizable(false).always_on_top(true).skip_taskbar(true).visible(false);let builder=if let Some(root)=crate::runtime_paths::isolated(){builder.data_directory(root.join("webview"))}else{builder};let window=match builder.build(){Ok(window)=>window,Err(error)=>{runtime.revoke(&label)?;return Err(error.to_string())}};quickgen_desktop::overlay_window::install_ink(window.hwnd().map_err(|e|e.to_string())?)?;window.set_ignore_cursor_events(true).map_err(|e|e.to_string())?;changed=true;}
   if existing.is_none()||previous.as_ref()!=Some(&screen){changed=true;let window=app.get_webview_window(&label).ok_or("annotation window missing")?;window.set_ignore_cursor_events(true).map_err(|e|e.to_string())?;window.set_position(tauri::PhysicalPosition::new(screen.x,screen.y)).map_err(|e|e.to_string())?;window.set_size(tauri::PhysicalSize::new(screen.width,screen.height)).map_err(|e|e.to_string())?;}
  }
  for(label,window)in app.webview_windows(){if label.starts_with("ink-")&&!connected.contains(&label){window.set_ignore_cursor_events(true).map_err(|e|e.to_string())?;window.hide().map_err(|e|e.to_string())?;}}
@@ -128,7 +251,7 @@ pub fn refresh(app:&tauri::AppHandle)->Result<(),String>{
 }
 /// Ink covers notes and the board. Only dedicated ink controls remain accessible.
 /// Their geometry and the relative native layer are independent of canvas coordinates.
-pub fn refresh_regions(app:&tauri::AppHandle)->Result<(),String>{
+pub(crate) fn refresh_surface_regions(app:&tauri::AppHandle)->Result<(),String>{
  let Some(host)=app.try_state::<InkHost>()else{return Ok(())};let screens=host.screens.lock().map_err(|e|e.to_string())?.clone();if screens.is_empty(){return Ok(())}let active=host.session.lock().map_err(|e|e.to_string())?.active&&!host.transition.load(Ordering::SeqCst);let ready=host.ready.lock().map_err(|e|e.to_string())?.clone();
  let connected:BTreeSet<_>=app.available_monitors().map_err(|e|e.to_string())?.iter().map(|m|m.name().cloned().unwrap_or_else(||format!("monitor-{}-{}",m.position().x,m.position().y))).collect();let exclusions=crate::board::annotation_exclusions(app)?;
  let owned=app.webview_windows().into_iter().filter(|(label,_)|!label.starts_with("ink-")).map(|(_,w)|w.hwnd().map_err(|e|e.to_string())).collect::<Result<Vec<_>,_>>()?;

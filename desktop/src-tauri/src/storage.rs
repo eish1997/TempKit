@@ -4,7 +4,7 @@ use serde_json::{Value,json};
 use std::{sync::Mutex,fs,io::Write,path::PathBuf};
 static LOCK:Mutex<()>=Mutex::new(());
 fn directory(app:&tauri::AppHandle)->Result<PathBuf,String>{crate::runtime_paths::data(app)}
-fn defaults()->Value{json!({"version":1,"theme":"system","layout":{"edge":"top","fraction":0.5,"width":280,"height":220,"heightIndex":2},"abilities":[{"id":"clay","name":"白模转写实","prompt":"将白模场景转成写实效果","cover":""},{"id":"material","name":"材质替换","prompt":"修改物体材质与表面属性","cover":""}]})}
+fn defaults()->Value{json!({"version":1,"toolRegistry":{"version":1,"tools":{}},"theme":"system","layout":{"edge":"top","fraction":0.5,"width":280,"height":220,"heightIndex":2},"abilities":[{"id":"clay","name":"白模转写实","prompt":"将白模场景转成写实效果","cover":""},{"id":"material","name":"材质替换","prompt":"修改物体材质与表面属性","cover":""}]})}
 fn validate(section:&str,value:&Value)->Result<(),String>{
  match section{
  "theme"=>{if !["system","light","dark"].contains(&value.as_str().unwrap_or("")){return Err("Invalid theme".into())}},
@@ -33,6 +33,86 @@ fn read_dir(dir:&std::path::Path)->Result<Value,String>{
 }
 #[tauri::command]
 pub fn load_config(app:tauri::AppHandle)->Result<Value,String>{let _guard=LOCK.lock().map_err(|e|e.to_string())?;read_dir(&directory(&app)?)}
+pub(crate) fn save_tool_visibility(
+    app: &tauri::AppHandle,
+    id: crate::tool_registry::ToolId,
+    expected_revision: u64,
+    visible: bool,
+) -> Result<crate::tool_registry::ToolRecord, String> {
+    let item = update_tool_dir(&directory(app)?, id, expected_revision, crate::tool_registry::Change::Visibility(visible))?;
+    app.emit("config-changed", "toolRegistry").map_err(|e| e.to_string())?;
+    Ok(item)
+}
+
+pub(crate) fn update_tool_dir(
+    dir: &std::path::Path, id: crate::tool_registry::ToolId, expected_revision: u64,
+    change: crate::tool_registry::Change<'_>,
+) -> Result<crate::tool_registry::ToolRecord, String> {
+    let _guard = LOCK.lock().map_err(|e| e.to_string())?;
+    let mut config = read_dir(dir)?;
+    let item = crate::tool_registry::change_record(&mut config, id, expected_revision, change)?;
+    if item.revision != expected_revision {
+        write_dir(dir, config)?;
+    }
+    Ok(item)
+}
+
+pub(crate) fn order_tools_dir(dir:&std::path::Path,order:impl AsRef<[crate::tool_registry::ToolId]>,revisions:impl AsRef<[u64]>)->Result<(),String>{
+    let order=order.as_ref();let revisions=revisions.as_ref();
+    if order.len()!=revisions.len() || !(2..=3).contains(&order.len()) || order.iter().collect::<std::collections::HashSet<_>>().len()!=order.len() {return Err("入口顺序无效或包含重复工具".into())}
+    if order.len()==2 && order.contains(&crate::tool_registry::ToolId::Arke){return Err("请提供完整工具顺序".into())}
+    let _guard=LOCK.lock().map_err(|e|e.to_string())?;
+    let mut config=read_dir(dir)?;
+    let mut changed=false;
+    for (index,id) in order.iter().copied().enumerate(){
+        let expected=revisions[index];
+        let record=crate::tool_registry::change_record(&mut config,id,expected,crate::tool_registry::Change::Order(index as u32))?;
+        changed|=record.revision!=expected;
+    }
+    if changed{write_dir(dir,config)?}
+    Ok(())
+}
+
+pub(crate) fn add_external_tool_dir(dir:&std::path::Path,expected:u64,version:&str,hash:&str)->Result<crate::tool_registry::ToolRecord,String>{
+    use crate::tool_registry::{self,Change,ToolId};
+    let _guard=LOCK.lock().map_err(|e|e.to_string())?;
+    let mut config=read_dir(dir)?;
+    let current=tool_registry::record(&config,ToolId::Arke)?;
+    if current.revision!=expected{return Err("工具配置已改变，请重新读取".into())}
+    let installed=if current.installed_version.is_none(){tool_registry::change_record(&mut config,ToolId::Arke,expected,Change::Install(version,hash))?}else{current};
+    let enabled=tool_registry::change_record(&mut config,ToolId::Arke,installed.revision,Change::Enabled(true))?;
+    let visible=tool_registry::change_record(&mut config,ToolId::Arke,enabled.revision,Change::Visibility(true))?;
+    write_dir(dir,config)?;Ok(visible)
+}
+
+pub(crate) fn adopt_legacy_tools(dir:&std::path::Path,packages:&[crate::official_tools::PackageInfo;2])->Result<(),String>{
+    use crate::tool_registry::{self,Change};
+    let _guard=LOCK.lock().map_err(|e|e.to_string())?;
+    let mut config=read_dir(dir)?;
+    if !dir.join("config.json").exists() && config.get("recoveryWarning").is_none(){
+        config.as_object_mut().ok_or("配置无效")?.remove("toolRegistry");
+    }
+    if config.get("toolRegistry").is_some(){return Err("此配置已登记工具".into())}
+    for package in packages{
+        let entry=tool_registry::change_record(&mut config,package.id,0,Change::Install(&package.version,&package.sha256))?;
+        tool_registry::change_record(&mut config,package.id,entry.revision,Change::Enabled(true))?;
+    }
+    write_dir(dir,config)
+}
+pub(crate) fn tool_record_dir(dir: &std::path::Path, id: crate::tool_registry::ToolId)
+    -> Result<crate::tool_registry::ToolRecord, String> {
+    let _guard = LOCK.lock().map_err(|e| e.to_string())?;
+    crate::tool_registry::record(&read_dir(dir)?, id)
+}
+pub(crate) fn save_shortcuts(app:&tauri::AppHandle,expected:&crate::shortcuts::Bindings,value:&crate::shortcuts::Bindings)->Result<(),String>{
+ save_shortcuts_dir(&directory(app)?,expected,value)
+}
+fn save_shortcuts_dir(dir:&std::path::Path,expected:&crate::shortcuts::Bindings,value:&crate::shortcuts::Bindings)->Result<(),String>{
+ let _guard=LOCK.lock().map_err(|e|e.to_string())?;crate::shortcuts::validate(value)?;
+ let mut config=read_dir(dir)?;
+ if crate::shortcuts::configured(&config)?!=*expected{return Err("快捷键配置已变化，请重新读取".into())}
+ config["shortcuts"]=serde_json::to_value(value).map_err(|e|e.to_string())?;fs::create_dir_all(&dir).map_err(|e|e.to_string())?;write_dir(&dir,config)
+}
 pub(crate) fn image_configuration(card:&Value)->Value{json!({"imageBinding":card.get("imageBinding").filter(|v|!v.is_null()).cloned().unwrap_or(Value::Null),"imageParameters":card.get("imageParameters").filter(|v|!v.is_null()).cloned().unwrap_or(json!({}))})}
 fn check_image_configuration(card:&Value,expected:&Value)->Result<(),String>{
  if image_configuration(card)!=*expected{return Err("模型配置冲突：已保存配置已改变，请重新核对后操作".into())}Ok(())
@@ -125,6 +205,60 @@ fn write_dir(dir:&std::path::Path,mut config:Value)->Result<(),String>{
 }
 #[cfg(test)] mod tests{
  use super::*;
+ #[test]
+ fn tool_order_writes_both_or_neither(){
+  use crate::tool_registry::ToolId::{Notes,Ink};
+  let dir=temp();
+  let before=read_dir(&dir).unwrap();
+  assert!(order_tools_dir(&dir,[Ink,Notes],[0,1]).is_err());
+  assert_eq!(read_dir(&dir).unwrap(),before);
+  assert!(order_tools_dir(&dir,[Ink,Ink],[0,0]).is_err());
+  order_tools_dir(&dir,[Ink,Notes],[0,0]).unwrap();
+  assert_eq!(tool_record_dir(&dir,Ink).unwrap().order,0);
+  assert_eq!(tool_record_dir(&dir,Notes).unwrap().order,1);
+  assert!(order_tools_dir(&dir,[Notes,Ink],[0,0]).is_err());
+  let ordered=read_dir(&dir).unwrap();
+  fs::create_dir(dir.join("config.tmp")).unwrap();
+  assert!(order_tools_dir(&dir,[Notes,Ink],[1,1]).is_err());
+  assert_eq!(read_dir(&dir).unwrap(),ordered);
+ }
+ fn save_tool_visibility_dir(dir:&std::path::Path,id:crate::tool_registry::ToolId,expected:u64,visible:bool)->Result<crate::tool_registry::ToolRecord,String>{
+    update_tool_dir(dir,id,expected,crate::tool_registry::Change::Visibility(visible))
+ }
+ #[test]
+ fn tool_registry_visibility_uses_per_tool_revision_and_preserves_future_fields() {
+    use crate::tool_registry::{record, ToolId};
+    let dir = temp();
+    let mut config = defaults();
+    let old = record(&config, ToolId::Ink).unwrap();
+    assert!(!old.enabled && old.entry_visible && old.installed_version.is_none());
+    config["toolRegistry"] = json!({"version":1, "future":"keep", "tools":{
+        "ink":{"installedVersion":"1.0","enabled":true,"futureSetting":42},
+        "notes":{"installedVersion":"1.0","revision":8},
+        "future":{"unknown":true}
+    }});
+    write_dir(&dir, config.clone()).unwrap();
+    let ink = save_tool_visibility_dir(&dir, ToolId::Ink, 0, false).unwrap();
+    assert!(ink.enabled && !ink.entry_visible && ink.revision == 1);
+    let notes = save_tool_visibility_dir(&dir, ToolId::Notes, 8, false).unwrap();
+    assert_eq!(notes.revision, 9);
+    let saved = read_dir(&dir).unwrap();
+    assert_eq!(saved["toolRegistry"]["tools"]["ink"]["futureSetting"], 42);
+    assert_eq!(saved["toolRegistry"]["tools"]["future"], json!({"unknown":true}));
+    assert_eq!(saved["toolRegistry"]["future"], "keep");
+    assert_eq!(saved["abilities"], config["abilities"]);
+    assert!(save_tool_visibility_dir(&dir, ToolId::Ink, 0, true).is_err());
+    fs::create_dir(dir.join("config.tmp")).unwrap();
+    assert_eq!(save_tool_visibility_dir(&dir, ToolId::Ink, 1, false).unwrap(), ink);
+    assert!(save_tool_visibility_dir(&dir, ToolId::Ink, 1, true).is_err());
+    assert_eq!(read_dir(&dir).unwrap(), saved);
+ }
+ #[test]fn shortcut_save_is_scoped_durable_and_rejects_stale_or_failed_write(){
+  let dir=temp();write_dir(&dir,defaults()).unwrap();let baseline=crate::shortcuts::defaults();let mut changed=baseline.clone();changed.get_mut("note").unwrap().key=88;
+  let before=read_dir(&dir).unwrap();save_shortcuts_dir(&dir,&baseline,&changed).unwrap();let saved=read_dir(&dir).unwrap();assert_eq!(crate::shortcuts::configured(&saved).unwrap(),changed);assert_eq!(saved["abilities"],before["abilities"]);assert_eq!(saved["layout"],before["layout"]);
+  assert!(save_shortcuts_dir(&dir,&baseline,&baseline).is_err());assert_eq!(read_dir(&dir).unwrap(),saved);
+  fs::create_dir(dir.join("config.tmp")).unwrap();assert!(save_shortcuts_dir(&dir,&changed,&baseline).is_err());assert_eq!(read_dir(&dir).unwrap(),saved);
+ }
  #[test]fn image_binding_updates_only_selected_card_and_preserves_other_settings(){
   let dir=temp();let mut config=defaults();config["theme"]=json!("dark");config["abilities"][0]["cover"]=json!("data:image/png;base64,AQID");write_dir(&dir,config).unwrap();let before=read_dir(&dir).unwrap();
   let capability=quickgen_desktop::contracts::CapabilityRef{connection_id:"fixture".into(),capability_id:"image-edit".into(),revision:"v1".into()};

@@ -41,7 +41,7 @@ body.light .outline-thumb.selected{border-color:#555e4c;box-shadow:0 0 0 1px #f4
 #stack .stack-picture.lifted{z-index:10;transform:translate(calc(var(--x) * 1.12),calc(var(--y) - 32px)) rotate(0deg);filter:brightness(1.16);box-shadow:0 8px 20px #0005}
 .desktop-icons{position:absolute;left:24px;top:82px;display:grid;gap:18px;z-index:2}.desktop-icons button{width:84px;min-height:72px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;font-size:11px;color:#e2e6df;border-radius:6px}.desktop-icons svg{width:28px;height:28px}.desktop-icons button:hover{background:#ffffff18}
 #desktop-window{position:absolute;left:140px;top:140px;width:320px;z-index:3;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:6px;box-shadow:var(--shadow);overflow:hidden}#desktop-window header{padding:10px;display:flex;justify-content:space-between}#desktop-title{font-size:12px}#desktop-content{padding:12px;display:grid;gap:8px}#desktop-content button{padding:9px;background:var(--hover);color:var(--text);border-radius:6px;text-align:left}#desktop-content textarea{height:150px;resize:none;background:var(--surface);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:10px}#desktop-content img{width:100%;border-radius:6px}
-body.desktop-mode #canvas,body.desktop-mode #canvas *{pointer-events:none!important}body.desktop-mode #canvas-tools> :not(#canvas-mode){display:none}body.desktop-mode .board-image.selected figure{outline:none}body.desktop-mode .board-image .remove{display:none}#canvas-mode[aria-pressed=true]{background:var(--hover);color:var(--text)}
+body.desktop-mode #canvas{pointer-events:none}body.desktop-mode #canvas .board-image{pointer-events:auto}body.desktop-mode #canvas-tools> :not(#canvas-mode){display:none}body.desktop-mode .board-image.selected figure{outline:none}body.desktop-mode .board-image .remove{display:none}#canvas-mode[aria-pressed=true]{background:var(--hover);color:var(--text)}
 .board-image{transition:opacity 160ms ease-out}body.desktop-mode .board-image.desktop-peek{opacity:.3}
 
 html,body,#canvas{background:transparent}#abilities{max-height:calc(100vh - 290px);overflow:auto}#dock{top:clamp(100px,24vh,240px)}#stack.empty{visibility:hidden}body.desktop-mode #canvas-tools{display:none}
@@ -63,8 +63,50 @@ html,body,#canvas{background:transparent}#abilities{max-height:calc(100vh - 290p
 
 #panel-hint{position:fixed;z-index:45;display:flex;gap:6px;align-items:center;padding:7px 8px;border:1px solid var(--border);border-radius:6px;background:var(--bg);color:var(--text);font-size:11px;overflow-wrap:anywhere}#hint-text{flex:1;min-width:0}#panel-hint button{flex-shrink:0;border-radius:5px;padding:3px 5px}#hint-close{width:22px;height:22px}#panel-hint #receipt{border:0;padding:0;margin:0;width:100%}
 
-#notes-overview{position:fixed;inset:0;z-index:35;overflow:hidden;touch-action:none;cursor:grab;user-select:none;overscroll-behavior:none}.notes-grid{position:absolute;left:0;top:0;display:grid;gap:28px;transform-origin:0 0}.note-tile{display:block;text-align:left;width:220px;height:210px;padding:18px 16px;background:#f4efda;border:1px solid #cbc4a9;box-shadow:0 6px 18px #0003;border-radius:6px;white-space:pre-wrap;overflow:hidden;overflow-wrap:anywhere;color:#494737;font:14px/1.75 'Segoe UI','Microsoft YaHei',sans-serif;cursor:pointer;transition:opacity 160ms ease}.note-tile.not-resident{opacity:.72}.note-tile.not-resident:hover{opacity:.88}.note-tile:focus-visible{outline:1px solid var(--muted)}body.notes-overview-mode #canvas,body.notes-overview-mode #canvas-tools,body.notes-overview-mode #outline,body.notes-overview-mode #stack{visibility:hidden!important}@media(prefers-reduced-motion:reduce){.note-tile{transition:none}}
+#notes-overview{position:fixed;inset:0;z-index:35;overflow:hidden;touch-action:none;cursor:grab;user-select:none;overscroll-behavior:none}body.notes-overview-mode #canvas,body.notes-overview-mode #canvas-tools,body.notes-overview-mode #outline,body.notes-overview-mode #stack{visibility:hidden!important}@media(prefers-reduced-motion:reduce){.note-tile{transition:none}}
 
 .export-hint{padding:0 7px;color:var(--muted);font-size:11px;white-space:nowrap}
 
 .preset-model-menu{position:absolute;inset:2px;z-index:5;background:var(--bg);color:var(--text);border:1px solid var(--border);font-size:11px}
+
+/* Background belongs to the board, independent of the UI theme. */
+body[data-board-background="gray"]:not(.desktop-mode) #canvas{background:#393c3d}body[data-board-background="white"]:not(.desktop-mode) #canvas{background:#fff}body[data-board-background="black"]:not(.desktop-mode) #canvas{background:#000}
+body.desktop-mode #canvas-tools{display:flex}body.desktop-mode .board-image figure{background:transparent}body.desktop-mode .board-image img{object-fit:contain}
+
+/* Image bounds follow authoritative resource dimensions; no permanent filename row. */
+.board-image figure{width:100%;height:100%}.board-image img{object-fit:contain}.board-image figcaption{display:none}
+body .board-image figure,body .board-image.selected figure,body .board-image:focus-visible figure,body .board-image.dragging figure{border:0;border-radius:0;box-shadow:none;background:transparent;outline:none;transition:none}
+body .board-image img{border-radius:0}
+/* Outside the image bounds: preview keeps identical content size and aspect ratio. */
+body.desktop-mode .board-image figure,body.desktop-mode .board-image.selected figure,body.desktop-mode .board-image:focus-visible figure{outline:3px solid var(--border);outline-offset:0}
+
+#panel-bottom-tools{position:relative;height:40px;margin-top:8px;overflow:visible;flex-shrink:0}
+#panel-bottom-tools:before{content:"";position:absolute;top:0;left:48px;right:4px;height:1px;background:var(--text);opacity:.06}
+#dock.morphing #panel-bottom-tools{visibility:hidden}
+#panel-bottom-tools #settings{position:absolute;right:0;bottom:2px;width:24px;height:24px;color:var(--muted)}
+#settings:hover{background:var(--hover);color:var(--text)}
+#dock[data-edge] #panel-bottom-tools[data-first-tool=ink] #ink-entry{left:2px}
+#dock[data-edge] #panel-bottom-tools[data-first-tool=ink] #notes-entry{left:37px}
+
+#dock[data-edge] #panel-bottom-tools #arke-entry{position:absolute;left:72px;bottom:2px;width:30px;height:32px;color:var(--muted)}
+#arke-entry:hover{background:var(--hover);color:var(--text)}
+#dock[data-edge] #panel-bottom-tools[data-tool-order] #notes-entry,#dock[data-edge] #panel-bottom-tools[data-tool-order] #ink-entry,#dock[data-edge] #panel-bottom-tools[data-tool-order] #arke-entry{left:var(--tool-left)}
+#dock[data-edge] #panel-bottom-tools[data-tool-order] #notes-entry{width:36px;bottom:calc(-9px + var(--tool-rise))}
+#panel-bottom-tools[data-tool-order] .note-stack-icon{transform:none}
+#dock[data-edge] #panel-bottom-tools[data-tool-order] #ink-entry{bottom:calc(-4px + var(--tool-rise))}
+#dock[data-edge] #panel-bottom-tools[data-tool-order] #arke-entry{bottom:calc(-2px + var(--tool-rise))}
+
+/* Outline the vector geometry itself: retain subpixel antialiasing at small sizes. */
+#dock[data-edge] #panel-bottom-tools #arke-entry{width:36px;height:40px;padding:0;bottom:calc(-2px + var(--tool-rise,0px));overflow:visible;background:transparent}
+#arke-entry .arke-brand-icon{display:block;flex-shrink:0;width:44.117647px;height:44.117647px;max-width:none;object-fit:contain;pointer-events:none}
+#panel-bottom-tools #notes-entry .note-stack-icon{scale:1.02;transform-origin:50% 50%;filter:none}
+#panel-bottom-tools #notes-entry .note-stack-icon i{border:3.325px solid #151412;box-shadow:none;border-radius:2.8px}
+#arke-entry:hover .arke-brand-icon{translate:0 -2px}
+@media(prefers-reduced-motion:reduce){#arke-entry:hover .arke-brand-icon{translate:none}}
+
+#dock[data-edge] #panel-bottom-tools[data-tool-order] #notes-entry,#dock[data-edge] #panel-bottom-tools[data-tool-order] #ink-entry,#dock[data-edge] #panel-bottom-tools[data-tool-order] #arke-entry{width:var(--tool-width)}
+#panel-bottom-tools[data-tool-order] #ink-entry .screen-pen-icon{left:calc(50% - 32px)}
+
+/* Keep scaled image paint bounds stable: layout-offset moves leave stale edge
+   pixels in WebView2. Individual translation precedes the existing image scale. */
+.board-image{left:0;top:0}

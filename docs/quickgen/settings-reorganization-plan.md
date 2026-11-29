@@ -510,3 +510,141 @@ node desktop/scripts/test-board-motion.cjs
 ### 2026-11-24 正式入口后续版本指引
 
 用户验收便签/画笔整理后明确授权正式更新，日常入口现为322351AF6363（PID4256），替代上文ACB65A1A1B89。此轮正式数据备份、schema14→15升级、旧版回退与完整SHA的唯一记录在[便签计划末尾](notes-integration-plan.md)；设置整理既有待验收和连接输入问题未因此自动标为通过。
+
+
+### 2026-11-25 正式版添加连接输入返修（进行中）
+
+- 用户截图：New API地址以/v1结尾，保存后出现gateway address must be an origin without endpoint path，界面同时显示结果未确认并锁住。截图令牌为空由提交时主动清除造成，不能推断用户未输入。截图和失败证据位于desktop/evidence/settings-reorganization/connection-input。
+- 核对正式PID38688/SHA14EE56485126，源码保留上一轮未提交的画笔原生标题栏修复；其他design改动原样保留，无旧构建在途。按agent-dev-loop和既有自动正常更新授权推进，唯一台账复用本计划；不读取真实令牌、不访问截图网关、不调用模型。
+- 失败已复现：before-host.log的/v1输入被拒绝，且无效令牌会先留下profile；before-ui.log记录已知输入拒绝锁定、离开后迟到错误、无效成功回执三项失败。保存原失败，不改验收标准。
+- 本轮只在新连接输入边界兼容根地址、/v1、/v1/；持久化仍为根地址，既有profile/任务快照不重写，不支持任意代理前缀或具体接口路径。保留HTTPS、禁止userinfo/query/fragment规则。
+- 新增纯宿主输入准备：先检查地址/身份/令牌，再入队或写入；gateway_configure返回明确invalid_input和save_unconfirmed分类。前者可修改重试，后者保持防重复创建。中文错误不回显地址凭据；页面离开后不消费迟到结果，保存成功需匹配当前连接ID及未验证状态。仍不自动检测或发模型请求。
+- 接续：定向与受影响回归、真实隔离WebView添加页到宿主IPC验证、独立默认候选构建/身份和包核对，随后正常关闭正式实例，保留旧exe及完整数据备份后更新重启。真实网关认证/网络和实际手测仍需明确区分。
+
+
+### 2026-11-25 01:32 添加连接输入返修已更新正式版（Asia/Shanghai，最新检查点）
+
+- 用户截图错误来自本地地址校验，尚未发起连接：旧版仅接受根地址，拒绝/v1；页面把确定的输入拒绝当成结果未知并锁住按钮。截图令牌为空是提交后清除，未读取或猜测真实令牌。此前invalid credential value反馈的具体令牌内容未取证，本轮修复其输入校验时序和可纠错提示，不宣称证明所有历史认证问题已解决。
+- gateway_connections.rs新增纯prepare_gateway_input：仅新输入兼容根地址、/v1和/v1/，存储仍为严格根地址；HTTPS及禁止userinfo/query/fragment约束保持，具体接口路径/任意代理前缀继续明确拒绝。旧profile、绑定/任务快照、费用规则和保存屏障不改。credential_vault.rs抽出同一令牌检查，在任何配置/凭据写入前完成，拒绝空值/空白/非ASCII/超长，不自动更改密钥。
+- resource_commands.rs的gateway_configure只将入队前纯校验失败标为invalid_input；入队/存储/回执失败为save_unconfirmed。connection-pages.js把确定拒绝显示为中文且允许纠正重试，结果未知保持锁定防重复；清除已纠正的本页输入错误，保留秘密一次提交后清除语义。回执必须匹配当前连接ID及unverified状态；离开后的迟到成功/失败不影响后续页面。legacy gateway-settings.js兼容结构化错误文本。
+- 失败before-host.log两项（/v1被拒和无效令牌留下profile）、before-ui.log三项及用户截图保留。最终添加页6项、连接页3项及连接/轮换/绑定/预设4个回归脚本通过；库119通过/1既有忽略，宿主39通过/1热键测试过滤以免抢占正式实例。全库首次出现既有image_batch_tests非阻塞socket读取WouldBlock；保留lib-regression.log，给测试已accept的socket显式设阻塞、保留时限与全部业务断言后，定向batch和全库均通过。该变更仅测试夹具。
+- 本机假HTTP服务验证/v1输入最终仅GET /v1/models，未重复/v1前缀；没有访问截图网关。6种实际浏览器亮暗主题×输入拒绝/成功/结果未知布局通过，实际截图已目视检查，浏览器调用为假IPC，不冒充桌面验收。
+- 诊断候选SHA256 **BD110A52CBCEE1856D3C75C1ABEABD4211B462C025A13399AD7AEC4A2CD076CB**，未切换的隔离Windows桌面中，真实WebView添加页→Tauri→隔离目录/加密凭据流程通过：错误地址/令牌均可重试且无连接写入，/v1/规范为根地址，只创建一条未验证连接，重复提交被挡，无任务/网络调用。原便签/画笔原生窗口API回归保持。证据desktop/evidence/notes-rich-migration/connection-input-smoke及identity.json，正常退出0；不宣称物理点击、真实认证或模型通过。
+- 默认候选 **desktop/dist/settings-connection-input/QuickGen-Windows-candidate-2c68d6bdf1a6**；EXE SHA256 **2C68D6BDF1A66590EE9D505C2536E722AE90457F178BB273F321A4E39999C6BE**；ZIP SHA256 **461B32FB372214DA870BB2642A64620AEEDC0121E110108EB5B948A2EFD87DA2**。169编译输入/173源码说明输入冻结、19包内文件/独立解包核对一致。默认无诊断feature；独立解包connection-input-default-launch在隔离桌面正常启动并保存退出0。诊断/默认构建仅7项既有警告。
+- 按既有自动更新授权，核对旧正式PID38688/14EE后正常关闭并确认退出0；完整Roaming/Local455文件、458489666字节备份并逐项核验，保留daily-before-14ee56485126.exe及第二份原子替换备份，旧包未删除。备份production-before-migration-53a9acb77b24484d8f068afebce40838位于本轮证据根。
+- 既有日常入口 **desktop/src-tauri/target/release/quickgen-desktop.exe** 已更新为2C68并启动 **PID41292**，无隔离/诊断参数。主窗及原常驻便签可见。只读核验schema15、3便签/18资源、27其他表、20素材文件一致，内容和主题保持；没有迁移或导入测试数据，没有解密真实凭据、连接真实网关、调用付费模型或推送。
+- 交付证据根 **desktop/evidence/settings-reorganization/connection-input**；delivery-audit.json、package-audit.json、promotion.json、production-audit.json、backup-result.json和ROLLBACK.md可追溯完整身份。所有构建/测试结束，仅正式实例运行；上轮画笔修复与其他design改动保留，本轮源码/文档尚未提交。
+- 下一步仅用户在正式版用原地址和令牌“保存连接”，返回列表点“检测连接”。根地址和/v1写法均可。真实网关网络/TLS/认证仍待这一步验证；不根据本地保存通过宣称真实连接或图片生成通过，后续若有不同检测错误按新证据处理，不要求重测无关功能。
+
+### 2026-11-25 快捷键设置与画板透明预览（执行中，最新检查点）
+
+- 用户已明确开始执行 IDEA-004；沿用此设置台账。范围：快捷键页；Alt+S 唤回最近使用的已打开便签并聚焦正文；Alt+Q 画板；Alt+W 画笔；画板打开时 Alt+1/2/3 为暗灰/白/黑，Alt+· 切透明预览，再按恢复原背景；透明区穿透、图片拖动、滚轮单图缩放。无已打开便签不新建；透明预览按背景键退出并切色。
+- 切片 K1：宿主可配置注册、占用错误及设置页；K2：便签唤回/模式切换；K3：背景与透明预览、单图几何持久化；K4：自动与隔离原生验证、候选身份、正常更新重启。当前 K1–K3 实现中，未验收。
+- 开始核对：日常 PID44472，target/release/quickgen-desktop.exe，原 AF54A9F5A57C；无 cargo/rustc 在途。前序未提交连接、原图拖出、画笔边框修复及 design 改动全部保留。证据根 desktop/evidence/settings-reorganization/shortcuts。
+- 宿主沿用 config.json 原子保存、按快捷键节比较预期值；scene 可选背景/单图 displayScale 字段，旧场景默认兼容；不改变资源字节、任务快照、费用及退出保存屏障。未操作真实凭据/模型。
+- K1–K3 自动验证：快捷键设置页 4 项；宿主 44 项（跳过会与日常 Alt+· 冲突的旧测试，新增 F24 组合的真实注册/占用/释放测试通过）；资源库 119 通过、1 既有忽略。设置亮暗主题 Chromium 截图与滚动检查通过。拖出旧测试关于透明模式禁止操作的断言按新需求更新，原失败 test-drag-out-first.log 保留，其他防重复/退出保护保持。
+- 首次构建 esbuild 被沙箱 EPERM 拦截（build-diagnostic.log），仅放行独立工具链后成功。首个隔离原生候选 153C50A3EFBC 通过配置提交/冲突、空画板、背景往返、空白原生命中与唤回命令，但随后既有画笔移动诊断失败 missing translation fixture（shortcuts-smoke-01，退出1）。根因已定位：双屏上 seed 写主屏，translation_probe 却选 BTreeMap 第一屏。仅诊断选屏改为与 seed 相同主屏，所有移动/撤销/所有权断言保留；不改变生产画笔逻辑。准备第二候选重验，同时补齐实际 WebView 中双图片命中与单图滚轮持久化验证。
+
+
+### 2026-11-26 00:11 快捷键与透明预览已交付（最新检查点）
+
+- K1–K3 实现及自动验证完成；K4 默认候选、独立解包、备份与正常更新重启完成。原生物理按键/中文输入/跨软件穿透仍待用户验收，不标实际手测通过。使用原设置页导航、统一主题及图标，无完整预设编辑器扩展。
+- 新增 shortcuts.rs：三项全局（便签/画板/画笔）、四项仅画板打开生效（背景/透明预览），MOD_NOREPEAT；线程拥有注册，重复/占用显式错误；预检与写入失败恢复旧组合，快捷键节预期值比较阻止并发覆盖。设置页修改、默认值、保存、错误后重新读取；录入时释放系统注册，离页恢复；隔离候选仍不抢日常全局热键。快捷键设置读取/保存不会覆盖其他配置字段。
+- Alt+S 选最近聚焦且仍打开的便签，先退出画笔/总览、收起画板并保留保存屏障，再唤回并发正文聚焦事件；不新建、不切总览。Alt+Q 开关画板（空画板可打开）；Alt+W 开关画笔。快捷键操作串行且退出/保存屏障中不进入。
+- Alt+1/2/3 暗灰/白/黑，背景与主题独立；Alt+· 透明预览再次按恢复先前背景。背景键退出预览并切色。空白原生区域穿透，图片命中保留，拖动时保持输入捕获；图片不再悬停变淡/整体 inert。预览滚轮只改鼠标下图片 displayScale 和锚点位置，场景保存并校验范围；源资源和相机缩放不变，Ctrl+拖出沿用原图 OLE 通道。旧场景缺可选字段兼容默认值，无 DB 迁移。
+- 自动证据：test-shortcuts 4项；宿主 44 通过，旧 Alt+· 会占日常键测试过滤，新增 F24 组合的真实 Windows 注册/冲突/作用域/释放通过；库119通过/1既有忽略。拖出/顶部拖出/导出手势/场景增量/面板布局与动画/导航/恢复/画笔几何回归通过；真实 Chromium 亮暗设置页截图、宽度与滚动检查通过。生产 build 增为9项 warning，其中2项是旧 ModeHotkey 生产路径不再使用，其余既有。git diff --check 通过。
+- 保留失败：test-drag-out-first.log 的旧“透明禁拖”预期按新需求调整并重验；build-diagnostic.log 的 esbuild 沙箱 EPERM 放行工具链后通过；第一轮 native 153C50A3EFBC 在双屏移动夹具上失败，修正仅诊断主屏选择后第二轮通过。默认包首次测试命令误多拼一层目录，未启动程序，修正实际平铺解包路径后通过。包审计首次输出沿用旧固定清单计数，改为实际计数并逐项复核；原输出保留 package-audit-first-counts.json，包及字节无变化。
+- 最终诊断 EXE SHA256 **6AB1A7B34BB9B85A08D243C13B454144595C47D098C0B08105E3C400A669E253**。未切换的隔离 Windows 桌面 shortcuts-smoke-02 中真实 WebView/Tauri 配置往返、旧基准拒绝、空画板、透明空白/图片命中、双图单图滚轮及场景落盘、背景恢复、无便签不新建与已有便签唤回命令通过；100便签/10窗口/550笔迹双屏回归与正常保存退出0。没有物理输入注入，不冒充真实系统键盘/输入法验收。
+- 默认候选 **desktop/dist/shortcuts/QuickGen-Windows-candidate-324014cc84cf**；EXE SHA256 **324014CC84CF9561F61433E566EB47D4DBCADDBBDCEDA143E0E09BB6EABA7187**；ZIP SHA256 **934A298AFD811F43EC2BA0473AFBCB72952910D0CF70488542B1B6ABF397BC7A**。171编译输入/179源码说明输入冻结、19包内文件逐项一致；独立解包 shortcuts-default-launch 在隔离桌面正常启动并保存退出0，无诊断feature。
+- 日常旧PID44472/AF54A9F5A57C正常退出0；旧EXE双份保留，完整Roaming/Local **461文件/462469289字节**备份逐项校验，目录production-before-migration-00c17824edc24fbe8531571d2a75981c。既有日常入口 **desktop/src-tauri/target/release/quickgen-desktop.exe** 已换为324014CC84CF并启动 **PID44276**，无隔离参数，主窗可见。schema15、4便签/19资源、26其余表、21素材文件保持；场景仅兼容增加默认背景字段，内容一致；模型等非布局配置全部相同。
+- 生产核验的独立差异：配置layout.width从219变220，其余layout字段不变。初次严格比较失败及只读字段调查保留production-audit-first-failure.txt、layout-restart-difference.json；来源未确认，不能声称全部配置字节一致。没有把当前布局覆盖回旧值；最终审计明确layoutIdentical=false，并独立验证其余配置/内容/素材。
+- 证据根 **desktop/evidence/settings-reorganization/shortcuts**：delivery-audit.json、package-audit.json、production-audit.json、promotion.json、backup-result.json、ROLLBACK.md；原生结果在desktop/evidence/notes-rich-migration/shortcuts-smoke-02和shortcuts-default-launch。旧程序/包/失败证据保留，未操作真实凭据、付费模型、生产迁移或推送；当前源码未提交。
+- 待手测集中三组：① Alt+S 将被外部软件盖住的便签唤回并立即中文输入，Alt+Q/W开关；② 背景三色与透明往返，透明空白点击下方软件、图片拖动/滚轮只影响单图，双屏不同DPI；③ 设置页录入/保存/恢复默认，真实占用时提示且旧键可恢复。已通过且无影响的模型设置/费用/便签富文本不要求重测。后续反馈以本候选身份核对后返修，继续此台账。
+
+
+### 2026-11-26 画笔数字键切色（执行中）
+
+- 用户新增：画笔模式下1–9、0切颜色。本轮沿用设置台账，范围仅画笔数字切色及色条键位提示；原7色顺序保留，8/9/0新增橙/粉/青；主键盘/NumLock开启小键盘支持。输入框、编辑文字、组合输入、修饰键、重复事件与非绘制状态不拦截。
+- 开始核对日常PID44276/324014CC84CF，无cargo/rustc在途。共享工作区前序改动全保留；使用独立证据根desktop/evidence/settings-reorganization/ink-color-keys，正常验证后按授权备份、更新重启。
+- ink-colors.js共享颜色表/按键过滤/串行队列；画笔先完成当前笔划队列再切色，主面板也可直接按键。宿主ink_color只接受main或已拥有的画笔窗口，检查active/transition/颜色索引，持久化后广播，同一锁中保留权威笔宽；不改已有对象或撤销历史。色条十项标数字，最小宽316以容纳按钮。真实物理键盘/IME待手测，不以DOM测试替代。
+
+
+### 2026-11-26 00:32 数字切色已交付（最新检查点）
+
+- 已实现、自动验证并正常更新重启：画笔开启时1–9/0按色条选择珊瑚红/暖黄/草绿/天蓝/淡紫/米白/墨灰/橙/粉/青；主键盘与NumLock小键盘支持。未注册系统全局裸数字，不截获其他软件数字；画笔或主面板聚焦时生效。文本输入、组合输入、修饰键、重复事件和非画笔状态避让。色条显示数字并以316px容纳十色与笔宽按钮。
+- 主面板与每个原生画笔窗口共用ink-colors.js过滤与串行队列，连续按键不因忙碌丢失最终选择；画笔先提交当前笔划及已排队更改再切色。宿主ink_color检查调用窗口、激活/切换状态和索引，同一会话锁中保留权威笔宽，持久化成功后同步所有窗口，不修改已有对象/历史。保存失败保留可见错误，重复选同色不添加历史。
+- 自动验证：数字过滤/顺序/失败与退出保护/UI—Rust颜色表一致3项、色条清空既有2项、快捷键页4项、画笔几何回归通过；ink_session 11通过，宿主44通过/1旧冲突热键过滤。真实Chromium输入事件1–9/0最终选青色，亮暗截图、13按钮边界检查通过；截图已检查。默认/诊断构建成功，9项既有警告，git diff --check通过。
+- 诊断候选SHA256 **B94074C4AE91E06F006C7781FD4EFA5B8E6018FFE0BDEA3904F0B7F585C2E0CC**；未切换隔离Windows桌面ink-color-keys-smoke，十次真实宿主颜色保存/同步、笔宽保持、不创建对象、非法索引拒绝及100便签/10窗口/550笔迹双屏回归通过，退出0。不包含物理键盘/中文输入法事件注入，原生这两项待用户手测。
+- 默认候选 **desktop/dist/ink-color-keys/QuickGen-Windows-candidate-497f1341ec03**；EXE SHA256 **497F1341EC03C5C84211060B6E86A0AD2E5E51898F59141238CA3BE3F7EF45A2**；ZIP SHA256 **4D6E346010EA567E203936496ED8E89A82C8729CAC1D4F29B5BB0F82CE120A29**。172编译输入/184源码说明输入/19包文件核对一致，独立解包默认EXE在ink-color-keys-default启动并保存退出0。
+- 旧日常PID44276/324014CC84CF保存退出0。旧EXE两份和旧包保留；Roaming/Local **465文件/465061610字节**完整备份逐项校验，目录production-before-migration-e0cdf47621984cef8786833c7d66aad9。既有日常入口desktop/src-tauri/target/release/quickgen-desktop.exe已更新为497F1341EC03，**PID108**正常启动、主窗可见，无隔离/诊断参数；所有构建测试结束。
+- 只读生产核验schema15、4便签/21资源、26其他表、23素材文件保持，场景内容、全部配置及布局一致。本轮相比上轮新增资源是用户当前数据，以本次退出前备份为准，没有覆盖用户新增内容。未操作真实凭据、调用模型、迁移生产数据、提交或推送。
+- 证据根desktop/evidence/settings-reorganization/ink-color-keys，见delivery-audit.json、production-audit.json、promotion.json、backup-result.json、package-audit.json、ROLLBACK.md。下一步用户在画笔模式按1–9/0画几笔，再在画笔文字框输入数字/中文确认不抢输入；本轮只请求这些新增交互的物理验收，先前透明预览等独立待验收项继续保留。
+
+### 2026-11-26 画板图片与独立层级返修（执行中）
+
+- 用户确认后执行：有背景画板无图片外阴影/描边/圆角，按原图比例完整显示、去掉常驻文件名并悬停查看；画笔最高、透明画板高于便签、普通画板与便签随焦点前后。Alt+S退出绘制但保留笔迹、唤回便签正文，不收起或切换画板。各自状态不再因失焦联动切换。
+- 核对日常PID108/497F1341EC03，无构建在途，已有未提交修改完整保留。证据根desktop/evidence/settings-reorganization/board-note-layers。before.log复现Alt+S使open=false；用户截图保留视觉反例。当前原因：固定180×120裁图、主窗固定topmost、Alt+S hideCanvas及失焦自动透明逻辑。
+- 切片L1图片原比例与尺寸消费者；L2宿主层级与焦点/状态独立；L3浏览器与隔离原生回归、候选与正常备份更新。保留任务/资源/费用、原图取出、便签固定偏好存储、保存屏障。原生实际物理焦点/跨软件点击需与自动证据区分。
+
+- L1/L2已实现并有首轮证据：Alt+S保留两种画板模式反例转通过；新增自然比例/整理/导入避让与Alt+Q保持绘制测试4项通过。9个受影响JS回归脚本全过，快捷键回归4项过；宿主45通过/1原日常键冲突测试过滤。host-first.log保留首次MutexGuard类型错误；shortcut-regression.log保留一次提取式夹具缺新增尺寸函数的失败，修正不必要的滚轮重设高度后原断言通过。
+- 真实Chromium渲染横/竖/方图，三种背景下比例、无阴影/边框/圆角/选中轮廓、文件名隐藏通过，images-white.png等已检查。原图资源字节不改，现有scene位置/displayScale不改；尺寸来自宿主资源media元数据的派生展示。
+- 首轮原生候选7C84F80AF734在board-note-layers-smoke通过正常窗口往返与笔迹保留：normalPeers、previewAboveNote和normalLayersAfterFocus均通过；native layer probe使用NOACTIVATE原生重排验证相同普通带可交替位于上方，透明模式始终在便签之上，笔迹始终最高，不声称物理点击焦点已验收。随后复核补齐新导入竖图避让和Alt+Q不放下画笔，最终冻结后重新构建复验，不沿用旧候选为最终交付。
+
+
+### 2026-11-26 11:35 画板图片与独立层级已交付（Asia/Shanghai，最新检查点）
+
+- L1–L3完成并正常更新重启。有背景画板的图片按资源原始宽高比完整显示，无外阴影/描边/选中轮廓/圆角，常驻文件名隐藏、悬停可看；透明模式保持已有装饰。board-image-layout.js统一自然尺寸、整理排布及新导入/任务结果避让，保留现有位置和displayScale，原图字节与拖出路径不改。尺寸是宿主media元数据的展示派生值，不建立新的持久化权威。
+- Alt+S保留画板打开状态、背景与透明模式，放下正在绘制的笔但保留笔迹，唤回最近已打开便签正文；Alt+Q只切画板并保持画笔状态。失焦不再自动转透明。syncNative等待在途同步后再提交当前层级，防止旧状态与便签聚焦竞争。
+- 宿主board.rs/note_windows.rs统一窗口层级：普通画板和便签处于普通窗口带，由焦点决定前后；透明画板位于所有便签之上，画笔及已有笔迹最高。普通画板期间临时降低便签有效置顶级别，不更改其已保存固定偏好，关闭画板后恢复。保持窗口状态、任务快照、资源/额度规则和保存屏障；无数据库迁移。
+- 自动验证：新增状态/原比例/排布/新导入避让/Alt+Q绘制保持测试4项、快捷键4项、9个受影响JS回归脚本通过；宿主45通过，1项既有默认快捷键冲突测试过滤以免抢占日常热键。真实Chromium渲染横/竖/方图在灰/白/黑背景下尺寸及样式断言通过，截图已检查。git diff --check通过；默认/诊断构建成功，9项既有警告。before.log、host-first.log、shortcut-regression.log等失败证据保留。
+- 最终诊断SHA256 **0C48A33D79C0AFFE40659F45DD5219134B2B6022749294264A3DDA91F1B8C870**；board-note-layers-final在未切换的隔离Windows桌面完成真实WebView/宿主回归，退出0。覆盖100便签/10窗口/550笔迹、Alt+Q保留绘制、Alt+S两种画板模式与旧笔迹保留、普通窗口双向原生重排、透明画板高于便签及画笔最高。本次仅一个可用画笔surface；原生probe采用NOACTIVATE窗口API，physicalInputTest=false，不宣称物理点击焦点、中文输入法或双屏DPI验收通过。
+- 最终默认候选 **desktop/dist/board-note-layers/QuickGen-Windows-candidate-c71147f4fea3**；EXE SHA256 **C71147F4FEA3737A31ED70859A168F82FD771678409233AA551DA9ECBF9F36A5**；ZIP SHA256 **BCDDCB941D87F9944FBA0AED03435DC3D294D9D18188E277051233DBDAADB1CB**。173编译输入、186源码说明输入、19包文件冻结核对一致；独立解包默认EXE在board-note-layers-default隔离桌面启动、主窗可见并正常保存退出0。诊断候选与默认候选分别记录，不混用身份。
+- 旧日常PID108/497F1341EC03正常保存退出0。旧EXE两份与旧包保留；Roaming/Local **466文件/465065550字节**完整备份逐项核验，目录 **desktop/evidence/settings-reorganization/board-note-layers/production-before-migration-4c88813328b14157abdd01c481e234b4**。既有日常入口 **desktop/src-tauri/target/release/quickgen-desktop.exe** 已更新为C71147F4FEA3，**PID38468**正常启动、主窗和既有便签可见，无隔离/诊断参数。所有构建/测试结束，只剩正式实例。
+- 重启后只读生产核验schema15、4便签/21资源、26其他表、23素材文件保持；便签内容/主题、场景、非布局配置及布局一致。未操作真实凭据、调用模型、迁移生产数据、提交或推送；其他对话及前序未提交改动保留。
+- 证据根 **desktop/evidence/settings-reorganization/board-note-layers**：delivery-audit.json、package-audit.json、production-audit.json、promotion.json、backup-result.json、ROLLBACK.md及测试/构建日志。源码行为说明已更新interaction-spec.md、notes-usage.md并纳入候选输入。
+- 下一步仅实际桌面验收：① 普通画板与便签分别点击后互相前置，Alt+S立即中文输入且画板不收起；② 透明画板下Alt+S仍在原位、图片继续高于便签、透明空白可操作下方软件；③ 画笔/旧笔迹始终最高、Alt+Q不放下画笔，按Alt+·往返背景正确；多屏不同DPI仍待实际环境。已有模型真实连接等独立待验收项不因本轮自动测试而标为完成。
+
+
+### 2026-11-26 穿透图片统一显示（执行中）
+
+- 用户要求穿透与普通背景展示一致，仅多3px描边。范围为board.css及对应说明；保留原比例、位置/缩放、原图和层级交互。使用外描边避免压缩图片内容尺寸。核对日常PID38468/C71147F4FEA3，无在途构建；前序和其他对话改动保留。证据根desktop/evidence/settings-reorganization/preview-image-border；复用浏览器真实渲染检查普通三背景与穿透亮暗主题、选中/拖动状态，构建独立默认候选并正常备份重启。
+
+- 样式已实现，before.log保留旧穿透图片1px边框/6px圆角/阴影的失败反例；真实Chromium五种模式（灰/白/黑、穿透亮/暗）验证原比例、无阴影/圆角、仅穿透3px外描边，含选中和拖动状态，截图已检查。布局与Alt+S/Alt+Q既有4项回归通过。编译输入较C711仅board.css变化；Rust、交互与持久化源码未变，不重复上轮未受影响的原生层级回归，默认新包启动仍需核验。
+
+
+### 2026-11-26 11:49 穿透图片统一显示已交付（最新检查点）
+
+- board.css已将穿透/普通图片共用原比例、直角、无阴影、无常驻文件名样式；穿透仅增加随主题变化的3px外描边，选中/拖动保持同样外观。描边不占图片内容尺寸。interaction-spec.md、notes-usage.md已更新。编译输入较上一版只有board.css变化，未改窗口层级、命中/拖动、原图、持久化或模型路径。
+- before.log保留旧1px边框/6px圆角/阴影的失败证据；真实Chromium五种模式和选中/拖动样式通过，亮暗截图已检查；4项既有布局/快捷键回归通过。默认构建成功（9项既有警告），git diff --check通过。源/编译输入173/186、包内19文件与独立解包核对通过；新默认包在未切换的隔离Windows桌面启动、保存退出0。原生层级代码未变，保留上轮证据，不冒充本轮物理桌面验收。
+- 候选 **desktop/dist/preview-image-border/QuickGen-Windows-candidate-4d67237410d8**；EXE SHA256 **4D67237410D8BA984260FFD74114C8ADCB521EB52E038518702BC04EF563E2C8**；ZIP SHA256 **4C4F7C1D75BAAD355E9DE4D84D0C6E6D6F6BCD10739611CF438074A80B6F3AE4**。
+- 旧PID38468/C711正常退出0；旧EXE两份及旧包保留，完整Roaming/Local备份 **470文件/465121233字节**逐项核验，目录 **production-before-migration-b597b51539ac48b68bedaef8b181947b**。日常入口desktop/src-tauri/target/release/quickgen-desktop.exe已更新为4D67237410D8并正常启动 **PID34612**，主窗/既有便签可见，无隔离或诊断参数。只读核对schema15、4便签/21资源、26其他表、23素材文件、场景内容、配置与布局一致。无迁移、付费调用、真实凭据操作或自动提交推送。
+- 证据根 **desktop/evidence/settings-reorganization/preview-image-border**，包含delivery-audit.json、production-audit.json、package-audit.json、promotion.json、backup-result.json、ROLLBACK.md。全部作业结束，仅正式实例运行。下一步仅用户观察穿透图片3px描边的实际桌面观感；此前物理焦点/中文输入/跨软件穿透及混合DPI待验收项继续保留。
+
+
+### 2026-11-28 画板移动后细线残影调查（最新检查点）
+
+用户本轮要求查明残影。核对日常仍为 E74DB9DFF3A2/PID40712，无在途构建；未修改产品源码、替换或重启日常程序。新增 probe-board-paint.ps1/cjs 在未切换的独立 Windows 桌面启动同SHA默认候选，合成图片通过真实导入/缩放/拖动路径取证，不读取生产素材。独立宿主正常保存退出0，physicalInputTest=false。
+
+证据 desktop/evidence/settings-reorganization/image-trails/native-286c2b5e95b44a9fb3e00951f360cb08。100%移动未见外部残影；207.36%与250%移动后出现与用户截图同形的长细横/竖线。Page截图在全画板重绘前后比较，当前图片边界外（3px保护，ROI x50..799/y250..899）分别有546/819个残留差异像素；DOM始终只有一张图片，强制画板重绘清除残线。普通画板full_region不随单图拖动反复SetWindowRgn，当前证据定位到缩放图像移动的局部重绘/合成路径，不将截图推断成已查明浏览器底层具体舍入代码。
+
+隔离临时CSS对照 .board-image{will-change:transform} 后三档残留均0，但图像/删除按钮放大时出现额外模糊，未采纳为正式修复；不可为清残影牺牲图片显示质量或让所有图片永久占用额外合成资源。下一步应验证仅移动期间的合成/位移策略、停止后清晰重绘及多图/透明模式/缩放/DPI边界，再构建候选；当前状态为原因路径已定位、正式修复未完成。用户本轮是调查，因此本检查点不宣称修复交付。
+
+失败/限制保留：baseline.log 为导入早于页面就绪超时；baseline-ready.log 的缩放按钮使图移出视区，不能据此认定无残影。baseline-anchored.log 使用图片内滚轮锚点和拖动起点视区断言后完成有效复现，截图及 pixel-analysis.json、investigation-result.json保留。临时CSS只在隔离测试页内注入，产品源码、数据、现有程序未更改；未调用模型、未提交推送。
+
+
+### 2026-11-29 画板残影修复（执行中）
+
+用户授权继续修复。核对日常 E74DB9DFF3A2/PID40712，无其他构建。隔离策略对照 native-bb1044764e434fd1beb0857be52173f6：整画板合成仍留258/450像素；拖动临时合成与CSS独立translate均未见图外残影。选择translate路径，避免常驻will-change导致放大模糊/额外合成层。修改仅board.js四处图片坐标投影（创建、方向键、拖动/取消、穿透单图缩放）与board.css固定零布局原点；数据x/y、displayScale、持久化/原图/原生层级不改。最终默认包仍须验证，无最终通过声明。
+
+
+### 2026-11-29 画板残影修复已交付（最新检查点）
+
+最终默认 EXE SHA256 **6B3A16E659EC32ACBD86D1E4C664A4E361339CE4CA504138D2AAF09C4CD21559**。相对E74D编译输入仅board.js/board.css变化，250项源码清单一致。图片使用CSS独立translate投影已有x/y，保持原scale与transform-origin；创建、拖动/取消、方向键、穿透单图缩放均覆盖。不设置常驻will-change，不全屏逐帧重绘，不改变图像资源、数据坐标与保存屏障。
+
+最终包 native-b1d8843c130c4a10a2d0d61c789f0f66 在未切换的独立Windows桌面完成真实WebView/宿主验证，退出0。合成细条纹图片，灰/白/黑背景与穿透模式各三档缩放/连续拖动，共12组；图外残留差异0，图片细节区与全画板重绘参考的差异0。交互覆盖两图框选整体移动、Escape取消恢复、方向键与宿主保存坐标一致、页面重载恢复、无永久will-change；截图已核对。检验ROI与3px边界保护沿用原反例，像素结果pixel-analysis.json可复查；删除按钮在强制隐藏/显示后悬停状态变化的像素如实记录，不作为图像清晰度差异。背景颜色检验通过页面dataset设置，只作为渲染验收，不冒充全局快捷键物理验收。原生物理拖动/跨软件穿透与混合DPI依旧待用户实际环境确认。
+
+布局与窗口层级快捷键回归test-board-note-layers、快捷键test-shortcuts、原图取出test-drag-out、列表刷新test-list-refresh均通过；默认构建成功（29项既有警告）。候选 **desktop/dist/image-trails/6b3a16e659ec/QuickGen-Offline/QuickGen-Windows-candidate-6b3a16e659ec/QuickGen.exe**，核心ZIP SHA **07BEF339C0D2559203631A36A2F115B5339008FA2CAB1C7ACABF7AA43D46A7B3**，离线ZIP SHA **6DB1573D4D930E914EE49D60098E892E238E05753A5EB839F2F390CEF4EF5634**。工具包1.0.4保持，Arke安装不改。
+
+首轮更新主进程退出0但WebView仍占用目录，备份保护拒绝，旧版自动恢复PID40708；失败保留restart.log与daily-e171e1c5415c4c1dbaf2e5b7b3d1853b。重启脚本补充最长30秒等待生产profile的WebView正常释放，仍由备份保护二次核验、不强杀。复试旧主进程退出0，WebView释放确认、旧EXE与517个数据文件核验备份后，6B3A/PID49984正常启动且主窗可见，配置SHA与备份一致。备份 **desktop/evidence/tool-plugins/arke/daily-b6d55881469f4838996e0e11440d9ce0**；交付记录 image-trails/delivery-result.json。
+
+本轮实现与自动/隔离实际窗口验证完成，日常已更新。下一步仅用户观察实际桌面放大拖动是否仍有残线；不将本次自动检查标成物理桌面/混合DPI通过。原失败、策略反例、旧包与数据备份均保留；无模型调用、生产迁移或提交推送。

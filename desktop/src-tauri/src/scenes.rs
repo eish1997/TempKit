@@ -68,8 +68,10 @@ impl ResourceService {
     }
     pub(crate) fn validate_scene(&self,scene:&Value)->Result<BTreeSet<String>,String>{
         if scene["version"]!=1||scene["resourceSchemaVersion"]!=1{return Err("unsupported scene version".into())}
+        if let Some(background)=scene.get("boardBackground"){if !matches!(background.as_str(),Some("gray"|"white"|"black")){return Err("invalid board background".into())}}
         let mut refs=BTreeSet::new();let mut resources=BTreeMap::new();let mut items=vec![];
         for item in scene["items"].as_array().ok_or("missing scene items")? {
+            if let Some(scale)=item.get("displayScale"){let n=scale.as_f64().ok_or("invalid image display scale")?;if !n.is_finite()||!(0.2..=6.).contains(&n){return Err("invalid image display scale".into())}}
             if item.get("src").is_some(){return Err("inline scene image rejected".into())}
             let resource=item["resourceId"].as_str().ok_or("missing resource ID")?.to_string();refs.insert(resource.clone());
             items.push(Placement{id:item["id"].as_str().ok_or("missing item ID")?.into(),resource_id:resource,x:item["x"].as_f64().ok_or("missing x")?,y:item["y"].as_f64().ok_or("missing y")?});
@@ -110,16 +112,17 @@ fn write_scene(tx:&Transaction,expected:u64,scene:&Value,refs:&BTreeSet<String>)
   let original=service.initialize_scene(scene).unwrap();assert!(service.initialize_scene(original.clone()).is_err());assert!(service.retire(&input.resource.id).is_err());
   let task=service.admit_mock(MockSubmission{submission_id:"scene-result".into(),batch_id:None,preset_id:"clay".into(),resource_id:input.resource.id.clone(),simulate_failure:false},&json!({"abilities":[{"id":"clay","name":"mock","prompt":"fixed"}]})).unwrap();
   service.tick_mock().unwrap();service.tick_mock().unwrap();let task=service.task_snapshot().unwrap().into_iter().find(|t|t.id==task.id).unwrap();let output=&task.outputs[0].resource_id;
-  let mut moved=original.clone();moved["items"][0]["x"]=json!(222);let moved=service.save_scene(0,moved).unwrap();
+  let mut moved=original.clone();moved["items"][0]["displayScale"]=json!(2.25);moved["boardBackground"]=json!("white");moved["items"][0]["x"]=json!(222);let moved=service.save_scene(0,moved).unwrap();
   assert_eq!(service.save_scene(0,original.clone()).unwrap_err(),"scene_version_conflict");
   assert_eq!(service.place_task_output(0,&task.id,1,output,240.,34.).unwrap_err(),"scene_version_conflict");
   service.store.connection.execute_batch("CREATE TRIGGER reject_placement BEFORE INSERT ON result_placements BEGIN SELECT RAISE(ABORT,'placement failed'); END;").unwrap();
   assert!(service.place_task_output(1,&task.id,1,output,240.,34.).is_err());assert_eq!(service.scene_snapshot().unwrap().unwrap(),moved);
   service.store.connection.execute_batch("DROP TRIGGER reject_placement").unwrap();
-  let placed=service.place_task_output(1,&task.id,1,output,240.,34.).unwrap();assert_eq!(placed["items"][0]["x"],222);assert_eq!(placed["custom"],original["custom"]);assert_eq!(placed["items"].as_array().unwrap().len(),2);
+  let placed=service.place_task_output(1,&task.id,1,output,240.,34.).unwrap();assert_eq!(placed["items"][0]["x"],222);assert_eq!(placed["items"][0]["displayScale"],2.25);assert_eq!(placed["boardBackground"],"white");assert_eq!(placed["custom"],original["custom"]);assert_eq!(placed["items"].as_array().unwrap().len(),2);
   assert_eq!(service.place_task_output(1,&task.id,1,output,999.,999.).unwrap(),placed);
   let mut removed=placed.clone();removed["items"].as_array_mut().unwrap().pop();let removed=service.save_scene(2,removed).unwrap();
   drop(service);let mut service=ResourceService::open(&root).unwrap();assert_eq!(service.place_task_output(0,&task.id,1,output,0.,0.).unwrap(),removed);
+  let mut bad_scale=removed.clone();bad_scale["items"][0]["displayScale"]=json!(0);assert!(service.save_scene(3,bad_scale).is_err());let mut bad_color=removed.clone();bad_color["boardBackground"]=json!("invalid");assert!(service.save_scene(3,bad_color).is_err());
   let mut invalid=removed.clone();invalid["items"][0]["resourceId"]=json!("missing");assert!(service.save_scene(3,invalid).is_err());assert_eq!(service.scene_snapshot().unwrap().unwrap(),removed);
  }
 }

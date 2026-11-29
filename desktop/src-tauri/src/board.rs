@@ -1,5 +1,5 @@
 use crate::storage;
-use crate::overlay_support;
+
 use std::sync::{Mutex,Arc,atomic::{AtomicBool,Ordering}};
 use tauri::Manager;
 use serde::{Deserialize,Serialize};
@@ -12,9 +12,32 @@ impl Rect{fn contains(&self,x:f64,y:f64)->bool{x>=self.x&&y>=self.y&&x<=self.x+s
 struct HoverTarget{id:String,rect:Rect}
 #[derive(Clone,Deserialize,Serialize,Default,PartialEq)]
 #[serde(rename_all="camelCase")]
-struct View{open:bool,passthrough:bool,pinned:bool,#[serde(default)]interacting:bool,rects:Vec<Rect>,#[serde(default)]ink_controls:Vec<Rect>,#[serde(default)]visuals:Vec<Rect>,#[serde(default)]hover_targets:Vec<HoverTarget>,panel:Rect}
+struct View{open:bool,#[serde(default)]board_open:bool,#[serde(default)]shortcuts_open:bool,passthrough:bool,pinned:bool,#[serde(default)]interacting:bool,rects:Vec<Rect>,#[serde(default)]ink_controls:Vec<Rect>,#[serde(default)]visuals:Vec<Rect>,#[serde(default)]hover_targets:Vec<HoverTarget>,panel:Rect}
 #[derive(Default)]
-struct State{view:Mutex<View>,bridge:Mutex<Option<tauri::ipc::Channel<Value>>>,display:Mutex<String>,manager_height:Mutex<f64>,cursor_space:Mutex<(i32,i32,f64)>,quit_requested:AtomicBool,recovery_request:Mutex<Option<(String,std::sync::mpsc::Sender<Result<Value,String>>)>>,recovery_result:Mutex<Option<Value>>}
+struct State{view:Mutex<View>,bridge:Mutex<Option<tauri::ipc::Channel<Value>>>,display:Mutex<String>,manager_height:Mutex<f64>,cursor_space:Mutex<(i32,i32,f64)>,quit_requested:AtomicBool,recovery_request:Mutex<Option<(String,std::sync::mpsc::Sender<Result<Value,String>>)>>,recovery_result:Mutex<Option<Value>>,layer_busy:AtomicBool,layer_mode:Mutex<Option<u8>>}
+fn layer_mode(view:&View)->u8{if !view.board_open{0}else if view.passthrough{2}else{1}}
+pub(crate) fn note_top_level(app:&tauri::AppHandle,requested:bool)->bool{app.try_state::<State>().and_then(|s|s.view.lock().ok().map(|v|layer_mode(&v)!=1&&requested)).unwrap_or(requested)}
+pub(crate) fn refresh_window_regions(app:&tauri::AppHandle)->Result<(),String>{
+ refresh_layers(app)?;
+ if app.try_state::<crate::tool_windows::Runtime>().is_some_and(|runtime|runtime.ink_generation()!=0){
+  crate::ink_windows::refresh_surface_regions(app)?;
+ }
+ Ok(())
+}
+pub(crate) fn refresh_layers(app:&tauri::AppHandle)->Result<(),String>{
+ use windows::Win32::UI::WindowsAndMessaging::*;
+ let Some(state)=app.try_state::<State>()else{return Ok(())};if state.layer_busy.swap(true,Ordering::SeqCst){return Ok(())}
+ let result=(||{
+  let mode={let view=state.view.lock().map_err(|e|e.to_string())?;layer_mode(&view)};let previous=*state.layer_mode.lock().map_err(|e|e.to_string())?;
+  let set_level=|w:&tauri::WebviewWindow,top:bool|->Result<(),String>{let hwnd=w.hwnd().map_err(|e|e.to_string())?;let actual=unsafe{GetWindowLongW(hwnd,GWL_EXSTYLE)}as u32&WS_EX_TOPMOST.0!=0;if actual!=top{unsafe{SetWindowPos(hwnd,Some(if top{HWND_TOPMOST}else{HWND_NOTOPMOST}),0,0,0,0,SWP_NOACTIVATE|SWP_NOMOVE|SWP_NOSIZE)}.map_err(|e|e.to_string())?;}Ok(())};
+  let Some(main)=app.get_webview_window("main")else{return Ok(())};set_level(&main,mode!=1)?;
+  let preferences=crate::note_windows::top_preferences(app)?;let mut notes=vec![];
+  for(id,requested)in preferences{if let Some(note)=app.get_webview_window(&id){set_level(&note,mode!=1&&requested)?;notes.push(note.hwnd().map_err(|e|e.to_string())?);}}
+  if mode==2{crate::ink_occlusion::ensure_above(main.hwnd().map_err(|e|e.to_string())?,&notes)?;}
+  if mode==1&&previous!=Some(mode){for(id,w)in app.webview_windows(){if (id=="main"||id.starts_with("note-"))&&w.is_focused().unwrap_or(false){unsafe{SetWindowPos(w.hwnd().map_err(|e|e.to_string())?,Some(HWND_TOP),0,0,0,0,SWP_NOACTIVATE|SWP_NOMOVE|SWP_NOSIZE)}.map_err(|e|e.to_string())?;break}}}
+  *state.layer_mode.lock().map_err(|e|e.to_string())?=Some(mode);Ok(())
+ })();state.layer_busy.store(false,Ordering::SeqCst);result
+}
 fn send(app:&tauri::AppHandle,value:Value){if let Ok(bridge)=app.state::<State>().bridge.lock(){if let Some(channel)=bridge.as_ref(){let _=channel.send(value);}};}
 pub(crate) fn annotation_exclusions(app:&tauri::AppHandle)->Result<Vec<crate::geometry::Rect>,String>{let Some(window)=app.get_webview_window("main")else{return Ok(vec![])};if !window.is_visible().map_err(|e|e.to_string())?{return Ok(vec![])}let position=window.outer_position().map_err(|e|e.to_string())?;let scale=window.scale_factor().map_err(|e|e.to_string())?;Ok(app.state::<State>().view.lock().map_err(|e|e.to_string())?.ink_controls.iter().map(|r|crate::geometry::Rect{x:position.x as f64+r.x*scale,y:position.y as f64+r.y*scale,width:r.width*scale,height:r.height*scale}).collect())}
 #[tauri::command]
@@ -38,13 +61,33 @@ fn board_view(window:tauri::WebviewWindow,view:View)->Result<(),String>{
  let panel_visible=view.panel.width>0.&&view.panel.height>0.;
  *window.state::<State>().view.lock().map_err(|e|e.to_string())?=view;
  if !crate::resource_commands::drag_active()&&!window.is_visible().map_err(|e|e.to_string())?{window.show().map_err(|e|e.to_string())?;}
- if panel_visible{if previous.panel!=window.state::<State>().view.lock().map_err(|e|e.to_string())?.panel{position_manager(window.app_handle())?}}else if let Some(child)=window.app_handle().get_webview_window("manager"){child.hide().map_err(|e|e.to_string())?}crate::ink_windows::refresh_regions(window.app_handle())?;Ok(())
+ if panel_visible{if previous.panel!=window.state::<State>().view.lock().map_err(|e|e.to_string())?.panel{position_manager(window.app_handle())?}}else if let Some(child)=window.app_handle().get_webview_window("manager"){child.hide().map_err(|e|e.to_string())?}refresh_window_regions(window.app_handle())?;let normal_board={let state=window.state::<State>();let view=state.view.lock().map_err(|e|e.to_string())?;view.board_open&&!view.passthrough};if (!previous.board_open||previous.passthrough)&&normal_board{window.set_focus().map_err(|e|e.to_string())?;refresh_window_regions(window.app_handle())?;}Ok(())
 }
 #[tauri::command]
 fn board_diagnostic()->String{diagnostic_mode().to_string()}
 #[tauri::command]
+fn board_layers_probe(window:tauri::WebviewWindow)->Result<Value,String>{
+ if window.label()!="main"||crate::runtime_paths::isolated().is_none()||diagnostic_mode()!="notes-rich-smoke"{return Err("isolated layer diagnostic only".into())}
+ use windows::Win32::UI::WindowsAndMessaging::*;
+ let app=window.app_handle();refresh_window_regions(app)?;let mode={let state=window.state::<State>();let view=state.view.lock().map_err(|e|e.to_string())?;layer_mode(&view)};
+ let main=window.hwnd().map_err(|e|e.to_string())?;let note=app.webview_windows().into_iter().filter(|(id,w)|id.starts_with("note-")&&w.is_visible().unwrap_or(false)).min_by_key(|(id,_)|id.clone()).map(|(_,w)|w).ok_or("no visible layer note")?;let note_hwnd=note.hwnd().map_err(|e|e.to_string())?;
+ let top=|hwnd|unsafe{GetWindowLongW(hwnd,GWL_EXSTYLE)}as u32&WS_EX_TOPMOST.0!=0;
+ let raise=|hwnd|unsafe{SetWindowPos(hwnd,Some(HWND_TOP),0,0,0,0,SWP_NOACTIVATE|SWP_NOMOVE|SWP_NOSIZE)}.map_err(|e|e.to_string());
+ if mode==1{if top(main)||top(note_hwnd){return Err("normal board/notes are not peers".into())}raise(main)?;refresh_window_regions(app)?;if !crate::ink_occlusion::above_owned(main,&[note_hwnd])?{return Err("normal board cannot rise above note".into())}raise(note_hwnd)?;refresh_window_regions(app)?;if !crate::ink_occlusion::above_owned(note_hwnd,&[main])?{return Err("normal note cannot rise above board".into())}}
+ else if mode==2{raise(note_hwnd)?;refresh_window_regions(app)?;if !top(main)||!crate::ink_occlusion::above_owned(main,&[note_hwnd])?{return Err("preview board is below note".into())}}
+ else{return Err("layer probe requires open board".into())}
+ let mut ink_count=0;for(id,w)in app.webview_windows(){if id.starts_with("ink-")&&w.is_visible().unwrap_or(false){ink_count+=1;if !crate::ink_occlusion::above_owned(w.hwnd().map_err(|e|e.to_string())?,&[main,note_hwnd])?{return Err("ink is below board or note".into())}}}
+ Ok(json!({"mode":mode,"normalPeers":mode==1,"previewAboveNote":mode==2,"inkWindowsAbove":ink_count,"physicalFocusTest":false}))
+}
+#[tauri::command]
+fn board_shortcut_probe(window:tauri::WebviewWindow,x:f64,y:f64)->Result<Value,String>{
+ if window.label()!="main"||crate::runtime_paths::isolated().is_none()||diagnostic_mode()!="notes-rich-smoke"{return Err("isolated shortcut diagnostic only".into())}
+ let state=window.state::<State>();let view=state.view.lock().map_err(|e|e.to_string())?;
+ Ok(json!({"view":*view,"ignore":view.ignore_at(x,y),"full":view.full_region()}))
+}
+#[tauri::command]
 fn board_smoke_finish(app:tauri::AppHandle,result:Value)->Result<(),String>{
- if !matches!(diagnostic_mode(),"generation-recovery"|"reliable-base"|"reliable-capacity"|"reliable-rehearsal"|"reliable-review"|"notes-capacity"|"notes-fault"|"notes-restart"|"notes-rich-smoke"|"notes-rich-capacity"){return Err("diagnostic only".into())}
+ if !matches!(diagnostic_mode(),"tool-protocol"|"generation-recovery"|"reliable-base"|"reliable-capacity"|"reliable-rehearsal"|"reliable-review"|"notes-capacity"|"notes-fault"|"notes-restart"|"notes-rich-smoke"|"notes-rich-capacity"){return Err("diagnostic only".into())}
  let root=crate::runtime_paths::isolated().ok_or("isolation required")?;
  std::fs::write(root.join("board-smoke-result.json"),serde_json::to_vec_pretty(&result).map_err(|e|e.to_string())?).map_err(|e|e.to_string())?;
  if result["ok"]==true&&result["flushExit"]==true{request_quit(&app)}else{app.exit(if result["ok"]==true{0}else{1})}Ok(())
@@ -127,6 +170,7 @@ fn manager_recovery_status(window:tauri::WebviewWindow)->Result<Value,String>{
 #[tauri::command]
 fn manager_page_size(window:tauri::WebviewWindow,compact:bool)->Result<(),String>{
  if window.label()!="manager"{return Err("manager only".into())}
+ crate::shortcuts::release_capture(window.app_handle());
  *window.state::<State>().manager_height.lock().map_err(|e|e.to_string())?=if compact{344.}else{440.};position_manager(window.app_handle())
 }
 fn position_manager(app:&tauri::AppHandle)->Result<(),String>{
@@ -169,16 +213,20 @@ fn setup_tray(app:&tauri::App)->tauri::Result<()>{
  .on_tray_icon_event(|tray,event|{if matches!(event,TrayIconEvent::Click{button:MouseButton::Left,button_state:MouseButtonState::Up,..}){show_from_tray(tray.app_handle());}}).build(app)?;
  Ok(())
 }
-pub fn run(){let context=tauri::generate_context!();let stop=Arc::new(AtomicBool::new(false));let worker_stop=stop.clone();
- let built=tauri::Builder::default().manage(crate::ink_windows::InkHost::default()).manage(crate::note_windows::FlushState::default()).manage(State::default()).manage(crate::resource_commands::ResourceHost::default()).setup(move|app|{
+pub fn run(){let context=tauri::tauri_build_context!();let stop=Arc::new(AtomicBool::new(false));let worker_stop=stop.clone();
+ let built=tauri::Builder::default().manage(crate::tool_windows::Runtime::default()).register_uri_scheme_protocol("qgtool",crate::tool_windows::serve).register_uri_scheme_protocol("qgpanel",crate::tool_windows::serve_panel).manage(crate::ink_windows::InkHost::default()).manage(crate::note_windows::FlushState::default()).manage(State::default()).manage(crate::shortcuts::Host::default()).manage(crate::resource_commands::ResourceHost::default()).setup(move|app|{
+ for id in [crate::tool_registry::ToolId::Ink,crate::tool_registry::ToolId::Notes]{
+  app.state::<crate::tool_windows::Runtime>().restore(app.handle(),id)?;
+ }
  let builder=tauri::WebviewWindowBuilder::new(app,"main",tauri::WebviewUrl::App(if diagnostic_mode()=="static-webview"{"diagnostic-static.html"}else{"board.html"}.into())).title("QuickGen");let builder=if let Some(root)=crate::runtime_paths::isolated(){builder.data_directory(root.join("webview"))}else{builder};builder.transparent(true).decorations(false).shadow(false).resizable(false).always_on_top(true).skip_taskbar(true).visible(false).build()?;
  quickgen_desktop::overlay_window::install(app.get_webview_window("main").ok_or("No main")?.hwnd()?)?;
  setup_tray(app)?;
  display(app.handle())?;
  let handle=app.handle().clone();let(tx,rx)=std::sync::mpsc::sync_channel(1);
- std::thread::spawn(move||{let _key=if crate::runtime_paths::isolated().is_some(){let _=tx.send(Ok::<(),String>(()));None}else{Some(match overlay_support::ModeHotkey::register(1){Ok(k)=>{let _=tx.send(Ok::<(),String>(()));k},Err(e)=>{let _=tx.send(Err(e));return}})};let mut tick=0;let mut ignored=false;let mut last_hover=None;
- while !worker_stop.load(Ordering::Relaxed){let mut msg=MSG::default();while unsafe{PeekMessageW(&mut msg,None,0,0,PM_REMOVE)}.as_bool(){if msg.message==WM_HOTKEY&&!crate::resource_commands::drag_active(){send(&handle,json!({"type":"toggle"}));}}
+ std::thread::spawn(move||{let mut keys=crate::shortcuts::Worker::new(&handle);let _=tx.send(Ok::<(),String>(()));let mut tick=0;let mut ignored=false;let mut last_hover=None;
+ while !worker_stop.load(Ordering::Relaxed){let mut msg=MSG::default();while unsafe{PeekMessageW(&mut msg,None,0,0,PM_REMOVE)}.as_bool(){if msg.message==WM_HOTKEY&&!crate::resource_commands::drag_active(){if let Some(action)=keys.action(msg.wParam.0 as i32){send(&handle,json!({"type":"shortcut","action":action}));}}}
  let view=handle.state::<State>().view.lock().map(|v|v.clone()).unwrap_or_default();
+ keys.tick(&handle,view.shortcuts_open);
  if view.open&&view.passthrough||ignored {
   if let Some(w)=handle.get_webview_window("main"){let mut p=POINT::default();if unsafe{GetCursorPos(&mut p)}.is_ok(){
    let (ox,oy,scale)=*handle.state::<State>().cursor_space.lock().unwrap();
@@ -189,11 +237,120 @@ pub fn run(){let context=tauri::generate_context!();let stop=Arc::new(AtomicBool
   }}
  }else{last_hover=None;}
 
- tick+=1;if tick%6==0&&tick<60{crate::ink_windows::queue_region_refresh(&handle);}if tick>=60{tick=0;let h=handle.clone();let queued=std::time::Instant::now();let _=handle.run_on_main_thread(move||{diagnostic_record(json!({"nativeQueueMs":queued.elapsed().as_secs_f64()*1000.}));if let Err(e)=display(&h){send(&h,json!({"type":"error","message":e}));}if let Err(e)=crate::ink_windows::refresh(&h){crate::ink_windows::emergency_stop(&h);send(&h,json!({"type":"error","message":e}));}});}
+ tick+=1;if tick%6==0&&tick<60&&handle.state::<crate::tool_windows::Runtime>().ink_generation()!=0{crate::ink_windows::queue_region_refresh(&handle);}if tick>=60{tick=0;let h=handle.clone();let queued=std::time::Instant::now();let _=handle.run_on_main_thread(move||{diagnostic_record(json!({"nativeQueueMs":queued.elapsed().as_secs_f64()*1000.}));if let Err(e)=display(&h){send(&h,json!({"type":"error","message":e}));}if let Err(e)=crate::ink_windows::refresh(&h){crate::ink_windows::emergency_stop(&h);send(&h,json!({"type":"error","message":e}));}});}
  std::thread::sleep(std::time::Duration::from_millis(16));}
  });rx.recv().map_err(|e|e.to_string())??;Ok(())
- }).on_window_event(|window,event|{if window.label().starts_with("ink-"){if let tauri::WindowEvent::CloseRequested{api,..}=event{api.prevent_close();crate::ink_windows::emergency_stop(window.app_handle());return;}if matches!(event,tauri::WindowEvent::Destroyed){crate::ink_windows::forget_window(window.app_handle(),window.label());}}if !window.label().starts_with("ink-")&&matches!(event,tauri::WindowEvent::Moved(_)|tauri::WindowEvent::Resized(_)|tauri::WindowEvent::ScaleFactorChanged{..}|tauri::WindowEvent::Focused(_)){if let Err(error)=crate::ink_windows::refresh_regions(window.app_handle()){crate::ink_windows::emergency_stop(window.app_handle());send(window.app_handle(),json!({"type":"error","message":error}));}}if matches!(event,tauri::WindowEvent::Focused(false)){send(window.app_handle(),json!({"type":"group-blur"}));}if window.label()!="main"{return}if let tauri::WindowEvent::CloseRequested{api,..}=event{api.prevent_close();request_quit(window.app_handle());return}if let tauri::WindowEvent::DragDrop(event)=event{let payload=match event{tauri::DragDropEvent::Enter{paths,position}=>json!({"type":"enter","paths":paths,"position":position}),tauri::DragDropEvent::Over{position}=>json!({"type":"over","position":position}),tauri::DragDropEvent::Drop{paths,position}=>json!({"type":"drop","paths":paths,"position":position}),tauri::DragDropEvent::Leave=>json!({"type":"leave"}),_=>return};send(window.app_handle(),payload);}})
- .invoke_handler(tauri::generate_handler![crate::ink_windows::ink_clear,crate::ink_windows::ink_subscribe,crate::ink_windows::ink_diagnostic,crate::ink_windows::ink_diagnostic_render,crate::ink_windows::ink_report_error,crate::ink_windows::ink_snapshot,crate::ink_windows::ink_ready,crate::ink_windows::ink_mutate,crate::ink_windows::ink_style,crate::ink_windows::ink_flush_ack,crate::ink_windows::ink_set_active,manager_recovery_status,manager_recovery_request,board_recovery_complete,manager_page_size,crate::resource_commands::image_budget,crate::resource_commands::image_storage,crate::resource_commands::generation_test,crate::resource_commands::gateway_image_binding,crate::resource_commands::gateway_unbind_preset,crate::resource_commands::gateway_bind_preset,crate::resource_commands::image_retry_save,crate::resource_commands::gateway_probe,crate::resource_commands::gateway_connections,crate::resource_commands::gateway_configure,crate::resource_commands::gateway_revoke,crate::resource_commands::gateway_rotate,crate::resource_commands::resource_copy_image,crate::resource_commands::resource_drag_out,crate::resource_commands::notes_test_fault,crate::note_windows::notes_test_reload,crate::note_windows::note_capacity_subscribe,crate::note_windows::notes_capacity_edit,crate::note_windows::note_capacity_ack,crate::note_windows::notes_capacity_windows,crate::note_windows::notes_rehome,crate::note_windows::note_drag,crate::note_windows::note_resize,crate::note_windows::note_set_tab_regions,crate::note_windows::notes_present,crate::note_windows::note_set_resident,crate::note_windows::note_report_error,crate::note_windows::note_delete,crate::note_windows::note_restore,crate::note_windows::note_set_top,crate::note_windows::note_save_geometry,crate::note_windows::notes_release,crate::note_windows::notes_flush,crate::note_windows::note_flush_ack,crate::note_windows::note_open,crate::note_windows::note_ready,crate::note_windows::note_hide,crate::resource_commands::notes_list,crate::resource_commands::note_create,crate::resource_commands::note_get,crate::resource_commands::note_patch,crate::resource_commands::review_archive_fault,crate::resource_commands::recovery_export,crate::resource_commands::storage_status,crate::resource_commands::migration_activate,crate::resource_commands::resource_import,crate::resource_commands::scene_snapshot,crate::resource_commands::scene_save,crate::resource_commands::scene_place_output,crate::resource_commands::task_feed,crate::resource_commands::task_control,crate::resource_commands::task_submit,crate::resource_commands::task_snapshot,crate::resource_commands::migration_verify,crate::resource_commands::migration_prepare,crate::resource_commands::resource_read,board_subscribe,board_view,board_capacity_progress,board_smoke_finish,board_diagnostic,board_probe,board_quit,board_quit_saved,board_recovery_open,board_drag_exports_open,board_group_focused,crate::resource_commands::read_image,storage::load_config,storage::save_config,storage::add_ability,open_manager,show_manager,close_manager]).build(context);
+ }).on_window_event(|window,event|{if (window.label().starts_with("qgtool-") || window.label().starts_with("ink-qgtool-")) && matches!(event,tauri::WindowEvent::Destroyed){let _=window.state::<crate::tool_windows::Runtime>().revoke(window.label());}if window.label().starts_with("ink-"){if let tauri::WindowEvent::CloseRequested{api,..}=event{api.prevent_close();crate::ink_windows::emergency_stop(window.app_handle());return;}if matches!(event,tauri::WindowEvent::Destroyed){crate::ink_windows::forget_window(window.app_handle(),window.label());}}if !window.label().starts_with("ink-")&&matches!(event,tauri::WindowEvent::Moved(_)|tauri::WindowEvent::Resized(_)|tauri::WindowEvent::ScaleFactorChanged{..}|tauri::WindowEvent::Focused(_)){if let Err(error)=refresh_window_regions(window.app_handle()){crate::ink_windows::emergency_stop(window.app_handle());send(window.app_handle(),json!({"type":"error","message":error}));}}if matches!(event,tauri::WindowEvent::Focused(false)){send(window.app_handle(),json!({"type":"group-blur"}));}if window.label()!="main"{return}if let tauri::WindowEvent::CloseRequested{api,..}=event{api.prevent_close();request_quit(window.app_handle());return}if let tauri::WindowEvent::DragDrop(event)=event{let payload=match event{tauri::DragDropEvent::Enter{paths,position}=>json!({"type":"enter","paths":paths,"position":position}),tauri::DragDropEvent::Over{position}=>json!({"type":"over","position":position}),tauri::DragDropEvent::Drop{paths,position}=>json!({"type":"drop","paths":paths,"position":position}),tauri::DragDropEvent::Leave=>json!({"type":"leave"}),_=>return};send(window.app_handle(),payload);}})
+ .invoke_handler(crate::tool_windows::restricted(tauri::generate_handler![crate::tool_windows::tools_panel_styles,
+  crate::tool_install::tools_uninstall,
+  crate::tool_registry::tools_order,
+  crate::external_tools::tools_add_arke,
+  crate::external_tools::tools_launch_arke,
+  crate::tool_windows::tools_flush,
+  crate::tool_install::tools_set_enabled,
+  crate::tool_install::tools_install_package,
+  crate::tool_windows::tool_theme,
+  crate::tool_windows::tool_context,
+  crate::official_tools::tools_inspect_package,
+  crate::tool_registry::tools_read,
+  crate::tool_registry::tools_set_entry_visible,
+  crate::ink_windows::ink_color,
+  crate::shortcuts::shortcuts_capture,
+  crate::shortcuts::shortcuts_read,
+  crate::shortcuts::shortcuts_save,
+  crate::note_windows::note_focus_recent,
+  crate::ink_windows::ink_clear,
+  crate::ink_windows::ink_subscribe,
+  crate::ink_windows::ink_report_error,
+  crate::ink_windows::ink_snapshot,
+  crate::ink_windows::ink_ready,
+  crate::ink_windows::ink_mutate,
+  crate::ink_windows::ink_style,
+  crate::ink_windows::ink_flush_ack,
+  crate::ink_windows::ink_set_active,
+  manager_recovery_status,
+  manager_recovery_request,
+  board_recovery_complete,
+  manager_page_size,
+  crate::resource_commands::image_budget,
+  crate::resource_commands::image_storage,
+  crate::resource_commands::gateway_image_binding,
+  crate::resource_commands::gateway_unbind_preset,
+  crate::resource_commands::gateway_bind_preset,
+  crate::resource_commands::image_retry_save,
+  crate::resource_commands::gateway_probe,
+  crate::resource_commands::gateway_connections,
+  crate::resource_commands::gateway_configure,
+  crate::resource_commands::gateway_revoke,
+  crate::resource_commands::gateway_rotate,
+  crate::resource_commands::resource_copy_image,
+  crate::resource_commands::resource_drag_out,
+  crate::note_windows::notes_rehome,
+  crate::note_windows::note_drag,
+  crate::note_windows::note_resize,
+  crate::note_windows::note_set_tab_regions,
+  crate::note_windows::notes_present,
+  crate::note_windows::note_set_resident,
+  crate::note_windows::note_report_error,
+  crate::note_windows::note_delete,
+  crate::note_windows::note_restore,
+  crate::note_windows::note_set_top,
+  crate::note_windows::note_save_geometry,
+  crate::note_windows::notes_release,
+  crate::note_windows::notes_flush,
+  crate::note_windows::note_flush_ack,
+  crate::note_windows::note_open,
+  crate::note_windows::note_ready,
+  crate::note_windows::note_hide,
+  crate::resource_commands::notes_list,
+  crate::resource_commands::note_create,
+  crate::resource_commands::note_get,
+  crate::resource_commands::note_patch,
+  crate::resource_commands::recovery_export,
+  crate::resource_commands::storage_status,
+  crate::resource_commands::migration_activate,
+  crate::resource_commands::resource_import,
+  crate::resource_commands::scene_snapshot,
+  crate::resource_commands::scene_save,
+  crate::resource_commands::scene_place_output,
+  crate::resource_commands::task_feed,
+  crate::resource_commands::task_control,
+  crate::resource_commands::task_submit,
+  crate::resource_commands::task_snapshot,
+  crate::resource_commands::migration_verify,
+  crate::resource_commands::migration_prepare,
+  crate::resource_commands::resource_read,
+  board_subscribe,
+  board_view,
+  board_diagnostic,
+  board_quit,
+  board_quit_saved,
+  board_recovery_open,
+  board_drag_exports_open,
+  board_group_focused,
+  crate::resource_commands::read_image,
+  storage::load_config,
+  storage::save_config,
+  storage::add_ability,
+  open_manager,
+  show_manager,
+  close_manager,
+  #[cfg(feature="desktop-diagnostics")] crate::tool_windows::tools_protocol_probe,
+  #[cfg(feature="desktop-diagnostics")] crate::ink_windows::ink_diagnostic,
+  #[cfg(feature="desktop-diagnostics")] crate::ink_windows::ink_diagnostic_render,
+  #[cfg(feature="desktop-diagnostics")] crate::resource_commands::generation_test,
+  #[cfg(feature="desktop-diagnostics")] crate::resource_commands::notes_test_fault,
+  #[cfg(feature="desktop-diagnostics")] crate::note_windows::notes_test_reload,
+  #[cfg(feature="desktop-diagnostics")] crate::note_windows::note_capacity_subscribe,
+  #[cfg(feature="desktop-diagnostics")] crate::note_windows::notes_capacity_edit,
+  #[cfg(feature="desktop-diagnostics")] crate::note_windows::note_capacity_ack,
+  #[cfg(feature="desktop-diagnostics")] crate::note_windows::notes_capacity_windows,
+  #[cfg(feature="desktop-diagnostics")] crate::resource_commands::review_archive_fault,
+  #[cfg(feature="desktop-diagnostics")] board_layers_probe,
+  #[cfg(feature="desktop-diagnostics")] board_shortcut_probe,
+  #[cfg(feature="desktop-diagnostics")] board_capacity_progress,
+  #[cfg(feature="desktop-diagnostics")] board_smoke_finish,
+  #[cfg(feature="desktop-diagnostics")] board_probe])).build(context);
  let app=match built{Ok(a)=>a,Err(e)=>{stop.store(true,Ordering::Relaxed);unsafe{let _=MessageBoxW(None,&windows::core::HSTRING::from(format!("画板未启动：{e}")),windows::core::w!("QuickGen"),MB_OK|MB_ICONERROR);}return}};
  app.run(move|_,event|{if matches!(event,tauri::RunEvent::Exit){stop.store(true,Ordering::Relaxed)}});
 }
@@ -207,14 +364,17 @@ fn hover_changed(last:&mut Option<Vec<String>>,hits:&[String])->bool{if last.as_
 
 impl View{fn hover_at(&self,x:f64,y:f64)->Vec<String>{if !self.open||!self.passthrough{return vec![]}self.hover_targets.iter().filter(|t|t.rect.contains(x,y)).map(|t|t.id.clone()).collect()}
 fn region_for(&self,crop:bool)->bool{self.open&&(!self.passthrough||self.interacting||!crop)}
-fn full_region(&self)->bool{self.region_for(diagnostic_mode()=="crop")}
-fn ignore_at(&self,x:f64,y:f64)->bool{self.open&&self.passthrough&&!self.interacting&&!self.rects.iter().any(|r|r.contains(x,y))}}
+fn full_region(&self)->bool{self.region_for(true)}
+fn ignore_at(&self,x:f64,y:f64)->bool{self.open&&self.passthrough&&!self.interacting&&!self.rects.iter().any(|r|r.contains(x,y))&&!self.hover_targets.iter().any(|t|t.rect.contains(x,y))}}
 #[cfg(test)]mod tests{
  use super::*;
+ #[test]fn layer_modes_distinguish_panel_normal_and_preview_independent_of_shortcut_scope(){let mut view=View::default();assert_eq!(layer_mode(&view),0);view.board_open=true;assert_eq!(layer_mode(&view),1);view.shortcuts_open=false;assert_eq!(layer_mode(&view),1);view.passthrough=true;assert_eq!(layer_mode(&view),2);view.board_open=false;assert_eq!(layer_mode(&view),0);}
  #[cfg(not(feature="desktop-diagnostics"))]
  #[test]fn release_has_no_diagnostic_mode(){assert_eq!(diagnostic_mode(),"");}
 
  #[test]fn passthrough_region_excludes_empty_desktop_but_keeps_visuals_separate_from_controls(){let mut v=View{open:true,passthrough:true,visuals:vec![Rect{x:100.,y:100.,width:180.,height:140.}],rects:vec![Rect{x:0.,y:0.,width:20.,height:80.}],..View::default()};assert!(!v.region_for(true));assert!(v.ignore_at(120.,120.));assert!(!v.ignore_at(10.,10.));v.interacting=true;assert!(v.region_for(true));assert!(!v.ignore_at(120.,120.));v.interacting=false;v.passthrough=false;assert!(v.region_for(true));v.open=false;assert!(!v.region_for(true));}
+
+ #[test]fn preview_images_are_interactive_and_blank_desktop_is_not(){let mut v=View{open:true,passthrough:true,hover_targets:vec![HoverTarget{id:"image".into(),rect:Rect{x:100.,y:100.,width:200.,height:120.}}],..View::default()};assert!(!v.full_region());assert!(!v.ignore_at(110.,110.));assert!(v.ignore_at(50.,50.));v.interacting=true;assert!(v.full_region());assert!(!v.ignore_at(50.,50.));}
 
  #[test]fn movement_inside_image_emits_only_one_hover_transition(){let mut v=View{open:true,passthrough:true,hover_targets:vec![HoverTarget{id:"a".into(),rect:Rect{x:0.,y:0.,width:100.,height:100.}},HoverTarget{id:"b".into(),rect:Rect{x:50.,y:50.,width:100.,height:100.}}],..View::default()};let mut last=None;let mut count=0;for n in 0..600{if hover_changed(&mut last,&v.hover_at((n%40) as f64,20.)){count+=1}}assert_eq!(count,1);assert_eq!(v.hover_at(60.,60.),vec!["a","b"]);assert!(hover_changed(&mut last,&v.hover_at(60.,60.)));assert!(hover_changed(&mut last,&v.hover_at(500.,500.)));assert!(!hover_changed(&mut last,&v.hover_at(501.,501.)));v.passthrough=false;assert!(v.hover_at(20.,20.).is_empty());v.passthrough=true;v.hover_targets.clear();assert!(v.hover_at(20.,20.).is_empty());}
 

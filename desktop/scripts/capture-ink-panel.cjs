@@ -3,7 +3,7 @@ const {spawn}=require('node:child_process'),fs=require('node:fs'),path=require('
 const root=path.resolve(__dirname,'..'),dir=path.join(root,'evidence/notes-rich-migration'),ui=path.join(root,'ui'),delay=ms=>new Promise(r=>setTimeout(r,ms));
 const board=fs.readFileSync(path.join(ui,'board.js'),'utf8'),position=board.slice(board.indexOf('function positionHint(){'),board.indexOf('function offerUndo('));
 let html=fs.readFileSync(path.join(ui,'board.html'),'utf8').replace(/<script\b[^>]*>[\s\S]*?<\/script>/g,'').replace('<head>','<head><base href="'+pathToFileURL(ui+path.sep).href+'">');
-html=html.replace('</body>',`<script src="icons.js"></script><script src="board-panel-layout.js"></script><script src="ink-tools.js"></script><script>
+html=html.replace('</body>',`<script src="icons.js"></script><script src="board-panel-layout.js"></script><script src="ink-colors.js"></script><script src="ink-tools.js"></script><script>
 const $=id=>document.getElementById(id);let panelLayout=null,panelMotion=null;${position}
 const params=new URLSearchParams(location.search),width=Number(params.get('width')||280),mode=params.get('theme')||'light';document.documentElement.dataset.theme=mode;document.body.classList.toggle('light',mode==='light');for(const el of document.querySelectorAll('[data-icon]'))el.innerHTML=quickgenIcons[el.dataset.icon]||'';
 $('dock').hidden=false;$('panel-hint').hidden=false;$('hint-text').textContent='便签已删除';$('hint-action').hidden=false;$('hint-action').textContent='撤销';

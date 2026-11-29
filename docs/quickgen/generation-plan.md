@@ -1460,3 +1460,29 @@ node desktop/scripts/test-panel-hints.cjs
 - desktop.cmd build 通过，exe SHA256：EBDF54B89155A3D410C202FDC583CEED24BB0370C1743BC74528D15F7E9D1070。desktop.cmd test -- --bin quickgen-desktop board::tests：5通过；test-board-panel.cjs、test-board-motion.cjs、test-manager-lifecycle.cjs通过。第一次 npm 转发测试参数错误，补上 -- 后成功。
 - 自动验证不等于原生验收：独立运行、托盘打开/退出和故障页面退出尚未实际桌面验证。没有启动生产数据、调用模型或替换历史交付包。构建产物保留在源码 target/release。
 - 用户随后要求推送 eish1997/TempKit。保留远端初始提交及 LICENSE，新增根忽略规则，排除 evidence、test-output、dist、依赖/构建缓存和凭据文件；仓库首页说明本地证据未随库发布。
+
+
+### 2026-11-25 顶部图片直接拖出（进行中）
+
+- 用户明确选择拖到桌面、文件夹或其他软件使用，不新增悬浮图片产品。核对正式PID41292/2C68D6BDF1A6；保留所有既有未提交修复和design改动。沿用agent-dev-loop、本计划唯一输入输出台账及已有自动正常重启授权。
+- 旧实现顶部stack只响应预设命中，其他位置松手无操作；before.log保存2项失败。board.js新逻辑仅对顶部图片左键按住并超过移动阈值时，在离开图片堆与面板联合边界12px后释放指针捕获、抑制后续点击并调用原resource_drag_out。内部通往预设的间隙保持，画板Ctrl拖出不变；不删除/移动原资源、不提交任务。
+- 当前4项新回归及原drag-out/export-gesture通过。自动检查不等同Windows目标接收。接续原生Shell文件格式及副本验证、默认候选构建/解包启动，完成后备份旧版和数据并正常更新重启。真实桌面/文件夹/第三方软件接收与取消仍需物理手测，不调用模型。
+
+
+### 2026-11-25 顶部图片直接拖出已更新正式版（最新检查点）
+
+- 用户选择“1”：拖到桌面、文件夹或其他软件作为图片使用。已复用原Windows文件复制拖出通道，不新增悬浮图片、不改变画板Ctrl拖出。唯一产品编译改动为board.js：左键移动超过4px后，拖离顶部图片堆与面板联合包围框12px即交接；保留两者之间到预设的通道。交接释放指针捕获并抑制点击，原gesture/ghost清理，取消或失败不提交预设、不移动或删除原资源。接受方必须支持文件拖放，不承诺任意软件任意位置都可接收。
+- before.log保留旧行为2项失败；新4项定向回归通过，覆盖外拖只交接一次、捕获释放、预设/间隙保持、左键释放/轻点/画板/无资源不自动导出、失败清理。原drag-out/export-gesture、面板和动效回归通过。真实Chromium鼠标事件验证外拖与预设两条路径、捕获清理和坐标不变；IPC为模拟，结果browser-pointer.json，不冒充Windows接收。
+- 原生Rust drag过滤7项通过，包括Windows Shell IDataObject/CF_HDROP路径格式、导出副本复用/重启/原资源保护。没有驱动用户桌面，也未实际向文件夹或第三方软件投放；这部分保留物理待验收。复用既有宿主拖出COPY及取消/窗口恢复逻辑，无Rust产品改动。
+- 默认构建成功（7项既有警告），169编译输入/174源码说明输入核对一致，19包文件及独立解包逐字节核对。候选 **desktop/dist/stack-export/QuickGen-Windows-candidate-af54a9f5a57c**，EXE SHA256 **AF54A9F5A57C8FC33F104F48F01905225D44FE02772EDD365710BC7EBA3F3367**，ZIP SHA256 **C55AC45184568FBA09119A9771D92EDA512F05C06D477DEE26D1A7A8F5B17B4A**。无诊断feature；独立解包stack-export-default-launch在未切换桌面正常启动并保存退出0。
+- 按既有自动更新授权，核对旧正式PID41292/2C68，正常关闭并确认退出0；完整Roaming/Local457文件、458509789字节备份与源/副本哈希核验通过，备份production-before-migration-138b3f0d27a64aeaa719e1ae4665f7fb。旧exe为daily-before-2c68d6bdf1a6.exe及第二份原子替换备份，旧包保留。
+- 日常入口 **desktop/src-tauri/target/release/quickgen-desktop.exe** 已更新并启动 **PID44472/AF54A9F5A57C**，无隔离/诊断参数，主窗和常驻便签可见。更新前后schema15、4便签/18资源、27其他表及20素材文件一致；用户新增便签按当前备份核对保留。不迁移数据、不访问模型、不清理真实文件、不提交或推送，其他未提交修改保留。
+- 本轮证据根 **desktop/evidence/generation/stack-export**；delivery-audit.json、promotion.json、production-audit.json、backup-result.json及ROLLBACK.md记录身份和回退；默认启动身份在desktop/evidence/notes-rich-migration/stack-export-default-launch.identity.json。构建/测试均结束，仅正式实例运行。
+- 下一步最小人工验收：直接拖顶部图片到桌面/文件夹确认复制落地，另一次按Esc取消确认原图保留，再拖到所用第三方软件检查其接收支持；原预设路径自动回归已过，物理操作待观察。不把自动测试写成实际OLE接收通过。
+
+
+### 2026-11-25 原图拖出字节核对
+
+- 用户要求画板与顶部图片拖出均为原图，不能使用压缩缩略图。代码核对：两个入口同走dragOut(item.resourceId)→resource_drag_out→prepare_drag_copy→ResourceService.read；按归档原始blob字节复制，未读取展示图src、未缩放或重编码。文件导入校验后保留原输入bytes。
+- 只读核对正式目录已有2份拖出副本：1376×768/1,037,142字节和1200×675/187,616字节，均与对应归档原图逐字节及SHA256完全一致。证据desktop/evidence/generation/stack-export/original-byte-audit.json；未读取解密凭据、未修改或删除图片。此证据证明QuickGen提供原图，未检查第三方软件接收后的二次压缩。
+- 将原图字节复制明确写入交互约定。本轮产品代码无需改动，未构建或重启，正式AF54保持。若用户发现某个接收文件不同，应对其落地文件与归档原图继续核对，不预先归因给接收软件。

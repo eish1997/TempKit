@@ -1092,3 +1092,47 @@ powershell -NoProfile -File scripts/notes-candidate.ps1 -Action build
 - 更新前检查未发现QuickGen运行实例，旧PID31704已退出；未伪造旧退出码，也没有调用强杀。旧正式AE37与完整当前Roaming/Local451文件、458399822字节已备份并核对所有哈希，备份production-before-migration-9ccdc912e8fc4943a7c95decf199cf5a。旧exe为daily-before-ae37c650911b.exe及daily-atomic-replace-backup.exe。
 - 日常入口desktop/src-tauri/target/release/quickgen-desktop.exe已更新为09317，启动 **PID29660**，无隔离/诊断参数。主窗和常驻便签可见；启动后只读核对schema15、2便签/17资源、27其他表和19素材文件一致。旧程序、旧包和所有备份保留；无迁移/凭据/模型调用/推送。
 - 证据根desktop/evidence/notes-rich-migration/emoji-pencil-tip，delivery-audit.json、promotion.json、production-audit.json与ROLLBACK.md记录最终交付。构建和测试已结束，只保留正式实例。下一步用户观察笔尖正常及悬停是否完整；不要求重复手测无关功能。
+
+
+### 画笔原生标题栏泄漏返修（2026-11-24，进行中）
+
+- 用户截图显示顶部始终置顶的“QuickGen · 桌面画笔”标题条，并明确要求修复。按 agent-dev-loop 复用本台账。现场正式 PID45336/SHA09317D5208EB；源码基线2fec5d4（已推送），本轮不自动推送。无在途旧构建；design目录既有改动保留。
+- 证据根desktop/evidence/notes-rich-migration/ink-native-frame：before-user.png保留截图；before-runtime.json只读确认画笔可见、未最小化、置顶且穿透，实际style14CB0000仍含WS_CAPTION。Tao0.37.2对无装饰顶层窗口仍生成WS_CAPTION，WM_NCACTIVATE交给默认窗口过程；不能用decorations(false)当作原生无标题栏证明。
+- before-test.log保留新隐藏Win32窗口测试在旧实现失败（退出101，原生frame bits13565952）；测试覆盖后续普通/扩展样式重写。修复仅让画笔install_ink显式去掉系统标题/边框/按钮及扩展边缘，并在WM_STYLECHANGING维持规则；普通install保持原主窗语义。保留窗口标题元数据、置顶、输入与保存屏障。
+- 本轮门槛：针对性原生测试、受影响宿主回归，诊断构建在未切换的隔离桌面验证真实Tao/WebView窗口在绘制/穿透、标题重设和非客户区重绘后无frame，客户区坐标及层级/控制区保持；默认包独立启动和源码/包身份一致后，正常保存退出正式版、完整备份并自动更新重启。不将API断言写成物理视觉验收。
+
+
+### 画笔原生标题栏修复已更新正式版（2026-11-24 23:46，Asia/Shanghai，最新检查点）
+
+- 已完成窄范围修复：overlay_window.rs新增只供画笔使用的install_ink，在创建和后续WM_STYLECHANGING时去掉原生标题/边框/按钮与扩展边缘。ink_windows.rs采用该入口。普通主窗与便签的原生规则未改；窗口标题元数据保留，未通过隐藏标题文字掩盖边框。绘制/橡皮/中键、置顶、退出穿透、任务快照及保存屏障不变。
+- 修复前截图、正式窗口style14CB0000（非最小化）及隐藏Win32窗口失败反例保留；修复后针对性2项通过。库回归115通过/1既有忽略，宿主39通过/1热键测试为避免影响日常实例而过滤，UI控制区/清除4通过。Node首次在沙箱内spawn EPERM，ui-regression.log原样保留；允许测试子进程后相同测试通过，未改断言。构建7个既有未使用警告，无新构建错误。
+- 独立诊断候选F53A51019296D5B376B97203B7FFE0828E9EBF1614F4F1B7385FE59F0F9DF291，在未切换的Windows桌面运行native-smoke，退出0。真实Tao/WebView画笔在绘制和穿透两态，重设标题/FRAMECHANGED及原生边框重绘后无caption/frame；客户区尺寸/屏幕原点不变。30个便签点、84个画板点、1个控制区及不抢前台检查通过；清除/撤销/迟到回执、中键宿主位移回归保持。此为实际窗口API证据，不是物理输入或屏幕观感验收。
+- 默认独立构建、169编译输入/172源码说明输入与19包内文件、独立解包逐字节核对通过。候选 **desktop/dist/notes-ink-native-frame/QuickGen-Windows-candidate-14ee56485126**；EXE SHA256 **14EE564851265881B1E2B5B8B1BBB3A5FA7EE40EE6EA7B63C1CA884A69142CFE**；ZIP SHA256 **4F023C3A3A47C3891B4F57EDB8C731EC7DDE1C6AEAB63BBC21D9F72E5C34F158**。默认feature不含诊断，独立解包default-launch正常保存退出0。
+- 按既有自动重启授权，核对正式PID45336/09317后发送正常关闭，预持有Win32句柄确认退出0，未强杀。完整Roaming/Local备份455文件、458492913字节，源/副本逐项核验通过；备份production-before-migration-7febc1ce6ba24617bbc0463df4b4a0fc，旧exe为daily-before-09317d5208eb.exe及daily-atomic-replace-backup.exe，旧包保留。
+- 已提升候选原字节到既有日常入口 **desktop/src-tauri/target/release/quickgen-desktop.exe**，正式 **PID38688/14EE56485126**，无隔离/诊断参数，使用原APPDATA数据。启动主窗及2张常驻便签可见；本次正常启动尚未创建画笔窗口，因此after-runtime.json不冒充正式画笔观感通过。生产只读核验schema15、3便签/18资源、27其他表及20素材文件一致，正文和主题保留。与先前2便签/17资源记录不同的是用户日常数据已新增，本次以退出前完整备份为准，未覆盖用户新增内容。
+- 证据根 **desktop/evidence/notes-rich-migration/ink-native-frame**，delivery-audit.json汇总；production-audit.json、promotion.json、backup-result.json及ROLLBACK.md记录可核验身份与回退。当前所有构建/测试结束，仅正式实例运行；本轮源码/文档未提交或推送，design目录其他改动完整保留，无生产迁移/凭据操作/模型调用。
+- 下一步仅由用户观察开启、退出画笔及切换其他窗口后顶部标题条是否消失。该物理视觉项、多屏/混合DPI完整矩阵及此前连接/长期性能边界仍待验收，不要求重复无关手测。
+
+
+### 2026-11-29 画笔滚轮线宽与空格视图（执行中）
+
+用户授权：普通滚轮调整线宽；空格按住时左键平移屏幕笔迹/文字视图、滚轮以鼠标为中心缩放。采用1–32整数线宽、0.2–6倍视图，松开空格/失焦恢复绘制；编辑文字及输入法避让。视图按现有显示器surface归属由Rust临时会话管理，不改对象原始坐标或加入绘制撤销历史；放下/拿起保留，程序退出时随临时笔迹清空。保留中键移动最近对象、右键擦除、保存屏障及原工具包。
+
+日常6B3A16E659EC/PID49984；未发现其他在途构建。先保存三项失败反例 before.log，证据根 desktop/evidence/notes-rich-migration/ink-viewport。实现通过现有ink_mutate回执提交视图与线宽，宿主校验代次、修订和显示器；线宽先成功保存配置再发布会话/回执，重试不重复应用。官方画笔升1.0.5并保留宿主对1.0.4的批准，便签1.0.4字节不变。当前准备真实隔离窗口与插件更新验证；不可把DOM测试写成物理桌面通过。
+
+
+### 2026-11-29 画笔滚轮与空格视图已交付（最新检查点）
+
+默认宿主 **30B0FB3822F5110F8C13073F15D40B81D048DCFA3597E2C753F2949666F06110**，画笔 **1.0.5 / 11149484530AB7C54085FC187B9186F9380CBFE86A2528FCC4DF6973C9E916C4**。滚轮上/下每次加/减1线宽（1–32）；按住空格左键平移当前显示器上的笔迹与文字视图，空格滚轮以鼠标为中心缩放20%–600%；松键、失焦正常释放。文字输入/输入法避让，数字换色、中键最新对象、右键擦除与撤销保持。宿主临时viewports按已有monitor分区管理，队列使用原epoch/revision/receipt；视图不改对象、不进绘制撤销历史，放下/重新拿起与surface重载保留，程序退出清空。线宽配置先写盘再发布会话/回执，失败保持原值和可重试序号。
+
+自动回归：先记录三项失败before.log；修复后31项UI输入/几何/中键/颜色/视图测试通过，包含迟到/丢失回执重试、失焦释放、文本编辑避让与flush中的平移。宿主定向13项通过；完整库121通过/1既有忽略，宿主55通过/1会抢占日常热键的测试过滤，overlay4通过；官方包重新生成与逐字节身份/篡改拒绝2项通过。默认构建29项既有警告，250项源码冻结一致。
+
+最终默认包在未切换的Windows桌面 native-1348e1dc5ef444238381867be98715de 完成真实旧包1.0.4→1.0.5升级（使用正式manager安装/启停接口）、线宽落盘、平移不改对象、鼠标锚定缩放、缩放后的文字编辑坐标、中键世界坐标位移、右键擦除与撤销、平移中退出绘制flush、重新拿起与surface重载保持视图；截图已核对，宿主退出0，physicalInputTest=false。单显示器实际窗口验证不冒充物理鼠标/按键或混合DPI跨屏验收。
+
+保留失败：ui-regression.log为沙箱测试子进程EPERM，原测试提升后通过；host-regression.log为Cargo参数分隔错误，corrected同测试通过；native-first/manager/ready/generation记录测试分别误用main安装、设置页导航未就绪、缺工具代次、surface元素尚未创建的失败，未改产品权限/绕过屏障。首轮离线封包因目录只列当前两包而宿主批准三版本被拒绝，最终离线包同时携带旧画笔作兼容备份，目录完整匹配；未削弱原封包校验。
+
+候选 **desktop/dist/ink-viewport/30b0fb3822f5/QuickGen-Offline/QuickGen-Windows-candidate-30b0fb3822f5/QuickGen.exe**；核心ZIP SHA **FA83445D736591C370AA7D616C5A5EE639DB22DAEFBFD3AA0538A4C8B5ADF56F**；离线ZIP SHA **E4939028445A876111805AC280B738CC8DA0C870BFC87CFF304D16B8274F4CF9**，6,198,728字节。便签1.0.4包字节保持不变，旧画笔仍获宿主批准，不破坏已有安装与回退。
+
+日常旧6B3A/PID49984正常退出0，WebView释放后旧程序及522个数据文件核验备份。升级新宿主后通过同一已测manager接口停用/安装/启用画笔，原enabled/entryVisible/order保持；临时更新会话再次正常退出，检查端口关闭，最终无检查端口的日常 **PID10504/30B0FB3822F5** 已启动、主窗可见。production-audit.json确认配置只改变画笔版本/哈希/修订，其余配置完整相同。备份 **desktop/evidence/tool-plugins/arke/daily-34bbc26be1794c859cd568ea48a1066f**，旧包和旧程序保留；回退须恢复该旧程序及备份内旧工具配置/包，不能让旧宿主读取未批准的1.0.5配置。未迁移业务数据、调用模型或提交推送。
+
+交付身份与证据见 **desktop/evidence/notes-rich-migration/ink-viewport/delivery-result.json**。下一步仅用户用实际鼠标确认滚轮线宽、空格拖动与缩放手感；混合DPI/多显示器物理矩阵待验收，不重复要求测试无关功能。

@@ -1,0 +1,15 @@
+const {test}=require('node:test'),assert=require('node:assert/strict'),vm=require('node:vm'),fs=require('node:fs');
+const source=fs.readFileSync(require.resolve('../ui/board.js'),'utf8');
+function fixture(){
+ const handlers={},calls=[],work=[],el=()=>({hidden:false,style:{},classList:{add(){},remove(){}},remove(){},hasPointerCapture:()=>true,releasePointerCapture(){calls.push('release');}}),picture=el(),stack=el(),canvas=el();
+ const item={id:'one',resourceId:'resource-one',src:'synthetic',x:1,y:2};
+ const panel={getBoundingClientRect:()=>({left:100,right:240,top:110,bottom:300})};stack.getBoundingClientRect=()=>({left:100,right:200,top:40,bottom:100});
+ const c={gesture:{type:'image',source:'stack',item,el:stack,id:1,x:150,y:60,moved:false,members:[{item,x:1,y:2,el:picture}]},ghost:null,marquee:el(),outboundDragging:false,notesMode:{active:false},passthrough:false,quitting:false,suppressStackClick:false,scale:1,
+ $:id=>({panel,stack,canvas})[id],document:{addEventListener:(n,f)=>handlers[n]=f,createElement:el,body:{append(){}},querySelectorAll:()=>[]},targetAt:(x,y)=>x>=110&&x<=220&&y>=140&&y<=210?{id:'preset'}:null,highlight(){},centerOutline(){},syncNativeSoon(){},hints:{clear(){},set:()=>calls.push('error')},invoke:async(n,a)=>{calls.push([n,a.id]);return {outcome:'Cancelled'};},trackBoardWork:p=>work.push(p),simulate:()=>calls.push('preset')};
+ vm.createContext(c);vm.runInContext(source.slice(source.indexOf('async function dragOut('),source.indexOf("$('canvas').onpointerdown=")),c);
+ return {c,calls,move:(x,y,buttons=1)=>handlers.pointermove({clientX:x,clientY:y,buttons,pointerId:1}),up:(x,y)=>handlers.pointerup({clientX:x,clientY:y}),settle:()=>Promise.all(work)};
+}
+test('stack crossing outside panel hands off once while held and releases capture',async()=>{const f=fixture();f.move(20,70);await f.settle();assert.deepEqual(f.calls,['release',['resource_drag_out','resource-one']]);assert.equal(f.c.gesture,null);assert(f.c.suppressStackClick);f.move(0,0);f.up(160,180);assert.equal(f.calls.length,2);assert.equal(f.c.outboundDragging,false);});
+test('stack to preset and gap remain internal',async()=>{const f=fixture();f.move(150,105);assert.equal(f.calls.length,0);f.move(160,180);f.up(160,180);assert.deepEqual(f.calls,['preset']);});
+test('click, released pointer, canvas and unavailable resources never auto export',()=>{for(const mutate of [f=>{},f=>f.c.gesture.source='canvas',f=>delete f.c.gesture.item.resourceId]){const f=fixture();mutate(f);f.move(151,61);assert.equal(f.calls.length,0);f.move(20,70,0);assert.equal(f.calls.length,0);if(f.c.gesture.source==='canvas'||!f.c.gesture.item.resourceId){f.move(20,70);assert.equal(f.calls.length,0);}}});
+test('failed native handoff does not submit a preset or move the source',async()=>{const f=fixture();f.c.invoke=async()=>{throw Error('synthetic failure')};f.move(20,70);await f.settle();assert.deepEqual(f.calls,['release','error']);assert.equal(f.c.outboundDragging,false);assert.equal(f.c.gesture,null);});

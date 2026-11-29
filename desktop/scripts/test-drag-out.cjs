@@ -9,6 +9,7 @@ const fn=source.slice(source.indexOf('async function dragOut('),source.indexOf('
  await context.dragOut({resourceId:'r-test'});assert.equal(calls,1);
  release({outcome:'Cancelled'});await pending;assert.equal(context.outboundDragging,false);assert.equal(syncs,1);assert.equal(clears,1);
  context.invoke=async()=>{throw Error('failed')};await context.dragOut({resourceId:'r-test'});assert.equal(errors,1);assert.equal(syncs,2);assert.equal(context.outboundDragging,false);
- for(const field of ['passthrough','quitting']){context[field]=true;await context.dragOut({resourceId:'r-test'});context[field]=false;}context.notesMode.active=true;await context.dragOut({resourceId:'r-test'});assert.equal(syncs,2);
+ context.passthrough=true;await context.dragOut({resourceId:'r-test'});assert.equal(syncs,3,'interactive transparent preview must use the same original-file export');context.passthrough=false;
+ context.quitting=true;await context.dragOut({resourceId:'r-test'});context.quitting=false;context.notesMode.active=true;await context.dragOut({resourceId:'r-test'});assert.equal(syncs,3);
  console.log('Actual dragOut function: duplicate guard, cancel/error cleanup and mode guards passed; OLE not exercised.');
 })().catch(e=>{console.error(e);process.exitCode=1});

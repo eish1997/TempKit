@@ -9,7 +9,8 @@ window.quickgenManagerNavigation={create({content,heading,back,message,invoke,on
   const scope={alive:true,root,cleanup:[]};current=scope;heading.textContent=page.title;back.hidden=!stack.length&&!onRootBack;
   const fail=error=>{if(scope.alive&&!error?.stale)message.textContent=String(error);};
   const call=async(command,args)=>{if(!scope.alive)throw expired();const result=await invoke(command,args);if(!scope.alive)throw expired();return result;};
-  const context={root,invoke:call,fail,active:()=>scope.alive,onDispose:fn=>scope.cleanup.push(fn),push:next=>push(next),back:()=>pop()};
+  const clearError=previous=>{if(scope.alive&&message.textContent===String(previous))message.textContent='';};
+  const context={root,invoke:call,fail,clearError,active:()=>scope.alive,onDispose:fn=>scope.cleanup.push(fn),push:next=>push(next),back:()=>pop()};
   scope.page=page;
   try{await call('manager_page_size',{compact:page.title==='预设库'});await page.mount(context);}catch(error){fail(error);}
  }

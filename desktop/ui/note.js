@@ -1,6 +1,7 @@
 'use strict';
 (async()=>{
- const invoke=window.__TAURI__.core.invoke,id=new URLSearchParams(location.search).get('id');
+ const params=new URLSearchParams(location.search),id=params.get('id'),generation=Number(params.get('generation'));
+ const invoke=(command,args)=>window.__TAURI__.core.invoke(command,{...args,toolGeneration:generation});
  const trace=step=>{if(new URLSearchParams(location.search).get('generationTrace')==='1')invoke('board_capacity_progress',{result:{source:'note',id,step}}).catch(()=>{});};
  trace('script-start');
  const listen=async(name,handler)=>{trace('listen-before:'+name);const unlisten=await window.__TAURI__.event.listen(name,handler,{target:{kind:'WebviewWindow',label:id}});trace('listen-after:'+name);return unlisten;};
@@ -53,6 +54,7 @@
  };
  retry.onclick=load;
  await listen('note-hide-request',hide);
+ await listen('note-focus-editor',()=>{if(note&&!barrier&&!actionBusy&&!note.deleted)input.focus();});
  await listen('note-flush-request',async event=>{trace('flush-request');let error=null;barrier=true;input.readOnly=true;try{await actionTail;await flush()}catch(e){error=String(e)}finally{if(error){barrier=false;input.readOnly=actionBusy||!!note?.deleted}}await invoke('note_flush_ack',{token:event.payload,error});});
  await listen('note-flush-release',()=>{barrier=false;input.readOnly=actionBusy||!!note?.deleted});
  await listen('note-geometry-changed',()=>{if(!note||actionBusy||barrier||note.deleted)return;clearTimeout(timer);timer=setTimeout(()=>flush().catch(()=>{}),250)});

@@ -1,5 +1,7 @@
 # Local dependencies, build outputs and runtime evidence
 **/node_modules/
+**/__pycache__/
+*.py[cod]
 **/.npm-cache/
 **/.cargo-home/
 **/target/

@@ -1,0 +1,5 @@
+Arke icon: Koimsurai/Arke v0.9.2, crates/app/assets/brand/arke.svg
+https://github.com/Koimsurai/Arke/tree/v0.9.2
+QuickGen adaptation: added rounded vector contour beneath original shapes, removed ground shadow. Original artwork and gradients retained.
+Original SVG SHA256: E1B01D2C59AE14305F154DA943B160842730CDC20005FA82191EA37CF200AA00.
+License: AGPL-3.0; see arke.txt.

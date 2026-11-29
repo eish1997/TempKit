@@ -20,7 +20,7 @@ async function run({active=null,allowed=false,legacy=null,migrationError=false})
     indexedDB:{open(){opens++;const request={};queueMicrotask(()=>{request.result=database;request.onsuccess();});return request;}},
     invoke:async(name,args)=>{calls.push({name,args});if(name==='storage_status')return {scene:active,activationAllowed:allowed};if(name==='migration_activate'){if(migrationError)throw Error('injected migration failure');return scene();}throw Error('Unexpected command '+name);},
     $:()=>({setAttribute(){}}),notice(){},
-    renderStack(){},renderImages(){},renderOutline(){},camera(){},showCanvas(){},setPassThrough(){},
+    paintBoardBackground(){},renderStack(){},renderImages(){},renderOutline(){},camera(){},showCanvas(){},setPassThrough(){},
     imageSource:async()=>{throw Error('Fixture should not read images');},
     taskMirror:{sync:async()=>{}},submitDurable:async()=>{throw Error('Fixture should not submit');},syncDurableTasks(){},setInterval(){},
     snapshotScene:()=>scene(),

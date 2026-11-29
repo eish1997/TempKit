@@ -24,6 +24,12 @@ image/text/file/link是已声明的类型集合，当前实际导入仍只有图
 
 角色名称由能力定义，首个示例用source/result；不要按数组顺序猜用途。单个任务输入数量按能力角色min/max校验。资源真实解码、磁盘存在性、权限与摘要核验属于R1/R3，当前内存校验不能证明文件存在。
 
+## 官方工具宿主 API v1
+
+本地工具包声明工具 ID、版本、宿主 API、入口、资源与权限。宿主以随版本发布的官方目录核对包 SHA-256。运行时按窗口身份、工具和启用代次检查调用。画笔与便签共享已有业务服务，模型连接、预设和任务快照沿用各自契约。
+
+配置中的 `toolRegistry.version=1` 记录安装版本与哈希、启用、入口可见、顺序、记录版本和待卸载状态。工具独立操作携带对应的预期记录版本，入口排序同时检查涉及的记录。便签正文及显示偏好在宿主库中，卸载只访问该工具受管包目录。[登记类型](../../../desktop/src-tauri/src/tool_registry.rs) · [官方目录](../../../desktop/src-tauri/official-tools.json)
+
 ## 注册和更新
 
 [图片示例](image-registration.json)与[Harness会议清单示例](harness-registration.json)使用同一Registration结构，示例连接local-harness是测试标识，不会寻找或启动真实软件。

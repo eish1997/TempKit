@@ -10,7 +10,7 @@
   if(button){button.innerHTML=window.quickgenIcons[icons[mode]];button.setAttribute('aria-label','主题：'+names[mode]+'；切换到'+names[modes[(modes.indexOf(mode)+1)%3]])}
  }
  function fail(e){const target=document.getElementById('error');if(target)target.textContent=String(e)}
- async function refresh(){const id=++sequence;const cfg=await invoke('load_config');if(id===sequence)apply(cfg.theme)}
+ async function refresh(){const id=++sequence;const cfg=await invoke(location.hostname==='qgtool.localhost'?'tool_theme':'load_config');if(id===sequence)apply(cfg.theme)}
  try{apply(localStorage.getItem('quickgen-theme'))}catch{apply('system')}
  if(button)button.onclick=async()=>{
   if(busy)return;busy=true;button.disabled=true;++sequence;

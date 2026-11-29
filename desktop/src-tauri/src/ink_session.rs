@@ -1,7 +1,7 @@
 //! Ephemeral screen annotations. Never written to the resource DB or recovery bundle.
 use serde::{Deserialize,Serialize};
 use std::{collections::{BTreeMap,BTreeSet,VecDeque},sync::Arc};
-pub const COLORS:&[&str]=&["#ed6957","#f4c85b","#79bd91","#70aee4","#b099db","#faf6e9","#484744"];
+pub const COLORS:&[&str]=&["#ed6957","#f4c85b","#79bd91","#70aee4","#b099db","#faf6e9","#484744","#ed9857","#e887b4","#55c6c2"];
 pub const MAX_HISTORY:usize=100;
 const MAX_OBJECTS:usize=10_000;
 const MAX_POINTS:usize=2_000_000;
@@ -9,7 +9,12 @@ const MAX_POINTS:usize=2_000_000;
 #[serde(deny_unknown_fields)]
 pub struct Style{pub color:String,pub width:f64}
 impl Default for Style{fn default()->Self{Self{color:COLORS[0].into(),width:3.}}}
-impl Style{pub fn validate(&self)->Result<(),String>{if !COLORS.contains(&self.color.as_str())||![2.,3.,6.].contains(&self.width){Err("invalid_ink_style".into())}else{Ok(())}}}
+impl Style{pub fn validate(&self)->Result<(),String>{if !COLORS.contains(&self.color.as_str())||!self.width.is_finite()||self.width.fract()!=0.||!(1. ..=32.).contains(&self.width){Err("invalid_ink_style".into())}else{Ok(())}}}
+#[derive(Clone,Copy,Debug,PartialEq,Serialize,Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Viewport{pub x:f64,pub y:f64,pub scale:f64}
+impl Default for Viewport{fn default()->Self{Self{x:0.,y:0.,scale:1.}}}
+impl Viewport{fn validate(&self)->Result<(),String>{if !finite(self.x)||!finite(self.y)||!self.scale.is_finite()||!(0.2..=6.).contains(&self.scale){Err("invalid_ink_viewport".into())}else{Ok(())}}}
 #[derive(Clone,Copy,Debug,PartialEq,Serialize,Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Point{pub x:f64,pub y:f64}
@@ -35,15 +40,15 @@ impl Object{
 }
 #[derive(Clone,Debug,Deserialize)]
 #[serde(tag="op",rename_all="snake_case",deny_unknown_fields)]
-pub enum Mutation{Add{object:Object},Replace{object:Object},Translate{object:Object,dx:f64,dy:f64},Erase{ids:Vec<String>},Clear,Undo,Redo}
+pub enum Mutation{Viewport{monitor:String,expected:Viewport,viewport:Viewport},Width{width:f64},Add{object:Object},Replace{object:Object},Translate{object:Object,dx:f64,dy:f64},Erase{ids:Vec<String>},Clear,Undo,Redo}
 #[derive(Clone,Default)]struct Change{before:Vec<Arc<Entry>>,after:Vec<Arc<Entry>>}
 #[derive(Serialize)]
-pub struct Snapshot{pub active:bool,pub epoch:u64,pub revision:u64,pub style:Style,pub objects:Vec<Entry>,pub can_undo:bool,pub can_redo:bool}
-#[derive(Default)]
-pub struct Session{pub active:bool,pub epoch:u64,pub revision:u64,pub style:Style,objects:BTreeMap<String,Arc<Entry>>,history:VecDeque<Change>,future:Vec<Change>,next_order:u64,total_points:usize,receipts:BTreeMap<String,u64>}
+pub struct Snapshot{pub viewport:Viewport,pub active:bool,pub epoch:u64,pub revision:u64,pub style:Style,pub objects:Vec<Entry>,pub can_undo:bool,pub can_redo:bool}
+#[derive(Default,Clone)]
+pub struct Session{viewports:BTreeMap<String,Viewport>,pub active:bool,pub epoch:u64,pub revision:u64,pub style:Style,objects:BTreeMap<String,Arc<Entry>>,history:VecDeque<Change>,future:Vec<Change>,next_order:u64,total_points:usize,receipts:BTreeMap<String,u64>}
 impl Session{
- pub fn snapshot(&self)->Snapshot{let mut objects:Vec<_>=self.objects.values().map(|v|v.as_ref().clone()).collect();objects.sort_by_key(|e|e.order);Snapshot{active:self.active,epoch:self.epoch,revision:self.revision,style:self.style.clone(),objects,can_undo:!self.history.is_empty(),can_redo:!self.future.is_empty()}}
- pub fn snapshot_for(&self,monitor:Option<&str>)->Snapshot{let mut objects:Vec<_>=self.objects.values().filter(|e|monitor==Some(e.item.monitor.as_str())).map(|e|e.as_ref().clone()).collect();objects.sort_by_key(|e|e.order);Snapshot{active:self.active,epoch:self.epoch,revision:self.revision,style:self.style.clone(),objects,can_undo:!self.history.is_empty(),can_redo:!self.future.is_empty()}}
+ pub fn snapshot(&self)->Snapshot{let mut objects:Vec<_>=self.objects.values().map(|v|v.as_ref().clone()).collect();objects.sort_by_key(|e|e.order);Snapshot{viewport:Viewport::default(),active:self.active,epoch:self.epoch,revision:self.revision,style:self.style.clone(),objects,can_undo:!self.history.is_empty(),can_redo:!self.future.is_empty()}}
+ pub fn snapshot_for(&self,monitor:Option<&str>)->Snapshot{let mut objects:Vec<_>=self.objects.values().filter(|e|monitor==Some(e.item.monitor.as_str())).map(|e|e.as_ref().clone()).collect();objects.sort_by_key(|e|e.order);Snapshot{viewport:monitor.and_then(|m|self.viewports.get(m)).copied().unwrap_or_default(),active:self.active,epoch:self.epoch,revision:self.revision,style:self.style.clone(),objects,can_undo:!self.history.is_empty(),can_redo:!self.future.is_empty()}}
  pub fn ids_belong_to(&self,ids:&[String],monitor:&str)->bool{ids.iter().all(|id|self.objects.get(id).is_none_or(|e|e.item.monitor==monitor))}
  pub fn set_active(&mut self,active:bool){if self.active!=active{self.active=active;self.epoch+=1;}}
  pub fn set_style(&mut self,style:Style)->Result<(),String>{style.validate()?;if self.style!=style{self.style=style;self.revision+=1;}Ok(())}
@@ -53,6 +58,8 @@ impl Session{
  pub fn mutate(&mut self,epoch:u64,revision:u64,op:Mutation)->Result<(),String>{
   if (!self.active&&!matches!(&op,Mutation::Clear))||epoch!=self.epoch{return Err("ink_mode_changed".into())}if revision!=self.revision{return Err("ink_revision_conflict".into())}
   let change=match op{
+   Mutation::Width{width}=>{let mut style=self.style.clone();style.width=width;return self.set_style(style)},
+   Mutation::Viewport{monitor,expected,viewport}=>{viewport.validate()?;if monitor.is_empty()||monitor.len()>512||monitor.chars().any(char::is_control){return Err("invalid_ink_monitor".into())}if self.viewports.get(&monitor).copied().unwrap_or_default()!=expected{return Err("ink_viewport_changed".into())}if !self.viewports.contains_key(&monitor)&&self.viewports.len()>=64{return Err("ink_viewport_limit".into())}if viewport!=expected{self.viewports.insert(monitor,viewport);self.revision+=1;}return Ok(())},
    Mutation::Add{object}=>{object.validate()?;if self.objects.contains_key(&object.id){return Err("ink_object_exists".into())}Change{before:vec![],after:vec![Arc::new(Entry{order:self.next_order,item:object})]}},
    Mutation::Replace{object}=>{object.validate()?;let previous=self.objects.get(&object.id).ok_or("ink_object_missing")?;if previous.item.monitor!=object.monitor||!matches!((&previous.item.content,&object.content),(Content::Text{..},Content::Text{..})){return Err("ink_replace_requires_same_text".into())}if previous.item==object{return Ok(())}Change{before:vec![previous.clone()],after:vec![Arc::new(Entry{order:previous.order,item:object})]}},
    Mutation::Translate{object,dx,dy}=>{if !finite(dx)||!finite(dy){return Err("invalid_ink_translation".into())}let previous=self.objects.get(&object.id).ok_or("ink_object_missing")?;if previous.item!=object{return Err("ink_object_changed".into())}if dx==0.&&dy==0.{return Ok(())}let mut moved=object;
@@ -90,4 +97,29 @@ impl Session{
  #[test]fn translation_preserves_stroke_text_order_style_and_one_undo(){let mut s=Session::default();s.set_active(true);apply(&mut s,Mutation::Add{object:stroke(1,"left-125")});apply(&mut s,Mutation::Add{object:text(1)});let before=s.snapshot().objects;apply(&mut s,Mutation::Translate{object:before[0].item.clone(),dx:30.,dy:-10.});let moved=s.snapshot().objects;assert_eq!(moved[0].order,before[0].order);assert_eq!(moved[1],before[1]);if let Content::Stroke{points,style}=&moved[0].item.content{assert_eq!(points[0],Point{x:40.,y:10.});assert_eq!(*style,Style::default());}else{panic!()};apply(&mut s,Mutation::Undo);assert_eq!(s.snapshot().objects,before);apply(&mut s,Mutation::Redo);assert_eq!(s.snapshot().objects,moved);apply(&mut s,Mutation::Translate{object:before[1].item.clone(),dx:-5.,dy:12.});if let Content::Text{x,y,text,..}=&s.snapshot().objects[1].item.content{assert_eq!((*x,*y),(15.,42.));assert_eq!(text,"中文\n第二行");}else{panic!()}}
  #[test]fn translation_rejects_stale_content_and_nonfinite_without_mutation(){let mut s=Session::default();s.set_active(true);let object=text(1);apply(&mut s,Mutation::Add{object:object.clone()});let before=s.snapshot().objects;assert!(s.mutate(s.epoch,s.revision,Mutation::Translate{object:object.clone(),dx:f64::NAN,dy:0.}).is_err());assert!(s.mutate(s.epoch,s.revision,Mutation::Translate{object:object.clone(),dx:131072.,dy:0.}).is_err());assert_eq!(s.snapshot().objects,before);s.mutate_once("move",1,s.epoch,s.revision,Mutation::Translate{object:object.clone(),dx:20.,dy:30.}).unwrap();let moved=s.snapshot().objects;s.mutate_once("move",1,s.epoch,s.revision,Mutation::Translate{object:object.clone(),dx:20.,dy:30.}).unwrap();assert_eq!(s.snapshot().objects,moved);assert!(s.mutate(s.epoch,s.revision,Mutation::Translate{object,dx:10.,dy:0.}).is_err());assert_eq!(s.snapshot().objects,moved);}
 
+}
+
+#[cfg(test)]mod viewport_tests{
+ use super::*;
+ #[test]fn viewport_is_monitor_scoped_ephemeral_and_keeps_drawing_history(){
+  let mut s=Session::default();s.set_active(true);
+  let object=Object{id:"s".into(),monitor:"left".into(),content:Content::Stroke{points:vec![Point{x:3.,y:4.}],style:Style::default()}};
+  s.mutate(s.epoch,s.revision,Mutation::Add{object:object.clone()}).unwrap();
+  let expected=Viewport::default();let viewport=Viewport{x:50.,y:-30.,scale:2.};
+  let epoch=s.epoch;let revision=s.revision;
+  s.mutate_once("view",1,epoch,revision,Mutation::Viewport{monitor:"left".into(),expected,viewport}).unwrap();
+  s.mutate_once("view",1,epoch,revision,Mutation::Viewport{monitor:"left".into(),expected,viewport}).unwrap();
+  assert_eq!(s.snapshot_for(Some("left")).viewport,viewport);assert_eq!(s.snapshot_for(Some("right")).viewport,expected);assert_eq!(s.snapshot().objects[0].item,object);
+  assert!(s.mutate(epoch,s.revision,Mutation::Viewport{monitor:"left".into(),expected,viewport}).is_err());
+  s.mutate(epoch,s.revision,Mutation::Undo).unwrap();assert!(s.is_empty());assert_eq!(s.snapshot_for(Some("left")).viewport,viewport);
+  s.set_active(false);s.set_active(true);assert_eq!(s.snapshot_for(Some("left")).viewport,viewport);
+  assert_eq!(Session::default().snapshot_for(Some("left")).viewport,expected);
+ }
+ #[test]fn width_bounds_receipts_and_view_validation_preserve_state(){
+  let mut s=Session::default();s.set_active(true);let epoch=s.epoch;
+  for width in [1.,2.,3.,6.,32.]{s.set_style(Style{width,..Style::default()}).unwrap();}
+  for width in [0.,33.,1.5,f64::NAN,f64::INFINITY]{assert!(s.set_style(Style{width,..Style::default()}).is_err());}
+  let revision=s.revision;s.mutate_once("width",1,epoch,revision,Mutation::Width{width:4.}).unwrap();s.mutate_once("width",1,epoch,revision,Mutation::Width{width:4.}).unwrap();assert_eq!(s.style.width,4.);assert!(!s.snapshot().can_undo);
+  for viewport in [Viewport{x:f64::NAN,y:0.,scale:1.},Viewport{x:0.,y:0.,scale:0.},Viewport{x:0.,y:0.,scale:6.1}]{assert!(s.mutate(epoch,s.revision,Mutation::Viewport{monitor:"left".into(),expected:Viewport::default(),viewport}).is_err());}
+ }
 }

@@ -4,7 +4,9 @@ BASE=pathlib.Path(__file__).resolve().parents[1]/'evidence'/'notes-rich-migratio
 def bounded(value):
     if str(value).startswith('\\\\?\\'): value=str(value)[4:]
     p=pathlib.Path(value).resolve()
-    if not p.is_relative_to(BASE.resolve()): raise ValueError('outside M evidence')
+    plugin_capacity = BASE.parent/'tool-plugins'/'capacity'
+    plugin_snapshot = sys.argv[1]=='snapshot' and p.parent==plugin_capacity and p.name.startswith('notes-rich-capacity-') and (p/'quickgen-isolated-v1').read_bytes()==b'QuickGen isolated test data v1'
+    if not p.is_relative_to(BASE.resolve()) and not plugin_snapshot: raise ValueError('outside isolated rich test evidence')
     return p
 def read(p): return json.loads(p.read_text(encoding='utf-8-sig'))
 def write(p,v): p.write_text(json.dumps(v,ensure_ascii=False,indent=2),encoding='utf-8')

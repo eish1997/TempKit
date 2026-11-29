@@ -15,7 +15,9 @@ fn rejected_batch_item_does_not_block_success_or_run_cancelled_item(){
   loop{
    if finished.try_recv().is_ok(){break}assert!(Instant::now()<deadline,"batch fixture deadline");
    let(mut stream,_)=match listener.accept(){Ok(s)=>s,Err(e) if e.kind()==std::io::ErrorKind::WouldBlock=>{std::thread::sleep(Duration::from_millis(5));continue},Err(e)=>panic!("{e}")};
-   stream.set_read_timeout(Some(Duration::from_secs(3))).unwrap();let mut request=Vec::new();let mut buffer=[0u8;4096];
+   // Accepted sockets inherit the listener's nonblocking mode on Windows.
+   // Keep accept polling nonblocking, but read each bounded request normally.
+   stream.set_nonblocking(false).unwrap();stream.set_read_timeout(Some(Duration::from_secs(3))).unwrap();let mut request=Vec::new();let mut buffer=[0u8;4096];
    loop{let n=stream.read(&mut buffer).unwrap();assert!(n>0);request.extend_from_slice(&buffer[..n]);assert!(request.len()<1024*1024);
     if let Some(end)=request.windows(4).position(|v|v==b"\r\n\r\n"){
      let headers=String::from_utf8_lossy(&request[..end]);let length:usize=headers.lines().find_map(|line|line.to_ascii_lowercase().strip_prefix("content-length:").map(|v|v.trim().parse().unwrap())).unwrap();if request.len()>=end+4+length{break}

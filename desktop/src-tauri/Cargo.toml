@@ -10,11 +10,13 @@ custom-protocol = ["tauri/custom-protocol"]
 desktop-diagnostics = []
 
 [build-dependencies]
-tauri-build = { version = "=2.7.4", features = [] }
+tauri-build = { version = "=2.7.4", features = ["codegen"] }
+serde_json = "1"
+sha2 = "=0.10.9"
 
 [dependencies]
 url = "=2.5.8"
-tauri = { version = "=2.12.5", features = ["tray-icon"] }
+tauri = { version = "=2.12.5", default-features = false, features = ["wry", "compression", "common-controls-v6", "x11", "dbus", "tray-icon"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
 base64 = "=0.23.1"

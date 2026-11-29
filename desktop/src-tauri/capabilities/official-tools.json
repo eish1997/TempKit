@@ -1,0 +1,5 @@
+{
+  "identifier": "official-tool-windows",
+  "windows": ["qgtool-*", "ink-qgtool-*"],
+  "permissions": ["core:event:allow-listen", "core:event:allow-unlisten"]
+}

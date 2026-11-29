@@ -4,7 +4,7 @@ async function fixture(buttonPresent=true){
  let config={theme:'system'},listener,failSave=false;const writes=[];
  const button={setAttribute(k,v){this[k]=v}},root={dataset:{}},error={};
  const invoke=async(cmd,args)=>{if(cmd==='load_config')return {...config};if(failSave)throw Error('保存失败');writes.push(args);config.theme=args.value;listener({payload:'theme'})};
- vm.runInNewContext(source,{document:{documentElement:root,getElementById:id=>id==='theme'?(buttonPresent?button:null):error},localStorage:{getItem:()=>null,setItem(){}},window:{quickgenIcons:{sun:'sun',moon:'moon',monitor:'monitor'},__TAURI__:{core:{invoke},event:{listen:async(_,fn)=>{listener=fn}}}}});
+ vm.runInNewContext(source,{location:{hostname:"tauri.localhost"},document:{documentElement:root,getElementById:id=>id==='theme'?(buttonPresent?button:null):error},localStorage:{getItem:()=>null,setItem(){}},window:{quickgenIcons:{sun:'sun',moon:'moon',monitor:'monitor'},__TAURI__:{core:{invoke},event:{listen:async(_,fn)=>{listener=fn}}}}});
  const flush=async()=>{for(let i=0;i<10;i++)await Promise.resolve()};await flush();
  return {button,root,error,writes,flush,setFail:()=>failSave=true,external:async value=>{config.theme=value;listener({payload:'theme'});await flush()}};
 }

@@ -1,4 +1,4 @@
-param([Parameter(Mandatory=$true)][string]$ExpectedSHA256,[Parameter(Mandatory=$true)][string]$SourceManifest,[string]$ExecutablePath,[ValidateSet('reliable-base','notes-integration','notes-rich','generation')][string]$Stage='reliable-base',[string]$OutputDirectory,[string]$BuildSourceManifest)
+﻿param([Parameter(Mandatory=$true)][string]$ExpectedSHA256,[Parameter(Mandatory=$true)][string]$SourceManifest,[string]$ExecutablePath,[ValidateSet('reliable-base','notes-integration','notes-rich','generation','tool-plugins')][string]$Stage='reliable-base',[string]$OutputDirectory,[string]$BuildSourceManifest)
 $ErrorActionPreference = 'Stop'
 $desktopRoot = Split-Path -Parent $PSScriptRoot
 $binary = if($ExecutablePath){(Resolve-Path -LiteralPath $ExecutablePath).Path}else{Join-Path $desktopRoot 'src-tauri\target\release\quickgen-desktop.exe'}
@@ -13,7 +13,7 @@ foreach($entry in $sourceHashes.PSObject.Properties){
  if((Get-FileHash -LiteralPath $path).Hash -ne $entry.Value){throw ('Source changed after acceptance: '+$entry.Name)}
 }
 $buildSourceHashes=$null
-if($Stage -in @('generation','notes-rich')){
+if($Stage -in @('generation','notes-rich','tool-plugins')){
  if(-not $BuildSourceManifest){throw 'Packaging this stage requires the frozen executable build source manifest.'}
  $buildSourceHashes=Get-Content -LiteralPath $BuildSourceManifest -Raw|ConvertFrom-Json
  foreach($entry in $buildSourceHashes.PSObject.Properties){
@@ -73,8 +73,14 @@ QuickGen位于系统托盘，不占任务栏；左键打开面板，右键可退
 此包不是安装器，不添加开机启动。无需从源码构建即可启动。
 '@
 if($Stage -in @('notes-integration','notes-rich')){$notes=Get-Content -LiteralPath (Join-Path $desktopRoot '../docs/quickgen/notes-usage.md') -Raw -Encoding UTF8}
-if($Stage -eq 'notes-rich'){
- Copy-Item -LiteralPath (Join-Path $desktopRoot 'ui/vendor/licenses') -Destination (Join-Path $folder '第三方许可') -Recurse
+if($Stage -in @('notes-rich','tool-plugins')){
+ if($Stage -eq 'tool-plugins'){$notes=Get-Content -Raw -Encoding UTF8 -LiteralPath (Join-Path $desktopRoot '../docs/quickgen/tool-plugins-usage.md')}
+ if($Stage -eq 'tool-plugins'){
+  $licenseDir=New-Item -ItemType Directory -Path (Join-Path $folder '第三方许可')
+  Copy-Item -LiteralPath (Join-Path $desktopRoot 'ui/vendor/licenses/lucide-static.txt') -Destination $licenseDir.FullName
+  Copy-Item -LiteralPath (Join-Path $desktopRoot 'ui/vendor/licenses/arke.txt') -Destination $licenseDir.FullName
+  Copy-Item -LiteralPath (Join-Path $desktopRoot 'ui/vendor/licenses/arke-attribution.txt') -Destination $licenseDir.FullName
+ }else{Copy-Item -LiteralPath (Join-Path $desktopRoot 'ui/vendor/licenses') -Destination (Join-Path $folder '第三方许可') -Recurse}
  $launcher=@'
 @echo off
 setlocal
@@ -82,6 +88,10 @@ set "QUICKGEN_CANDIDATE_DATA=%~dp0isolated-data"
 start "" "%~dp0QuickGen.exe" --isolated-data "%QUICKGEN_CANDIDATE_DATA%"
 '@
  Set-Content -LiteralPath (Join-Path $folder '启动隔离候选.cmd') -Value $launcher -Encoding ASCII
+ if($Stage -eq 'tool-plugins'){
+  $keysLauncher=$launcher.Replace('isolated-data"','isolated-hotkeys-data"').Replace(' --isolated-data ',' --isolated-global-shortcuts --isolated-data ')
+  Set-Content -LiteralPath (Join-Path $folder '试用全局快捷键.cmd') -Value $keysLauncher -Encoding ASCII
+ }
 }
 if($Stage -eq 'generation'){
  $notes=Get-Content -LiteralPath (Join-Path $desktopRoot '../docs/quickgen/generation-usage.md') -Raw
@@ -90,7 +100,7 @@ if($Stage -eq 'generation'){
  Copy-Item -LiteralPath (Join-Path $desktopRoot '../docs/quickgen/generation-compatibility.json') -Destination (Join-Path $folder '兼容配置参考.json')
 }
 Set-Content -LiteralPath (Join-Path $folder '使用说明.txt') -Value $notes -Encoding UTF8
-$recoverySource = if($Stage -eq 'generation'){Join-Path $desktopRoot '../docs/quickgen/generation-recovery.md'}elseif($Stage -in @('notes-integration','notes-rich')){Join-Path $desktopRoot '../docs/quickgen/notes-recovery.md'}else{Join-Path $desktopRoot '../docs/quickgen/recovery.md'}
+$recoverySource = if($Stage -eq 'generation'){Join-Path $desktopRoot '../docs/quickgen/generation-recovery.md'}elseif($Stage -in @('notes-integration','notes-rich','tool-plugins')){Join-Path $desktopRoot '../docs/quickgen/notes-recovery.md'}else{Join-Path $desktopRoot '../docs/quickgen/recovery.md'}
 Copy-Item -LiteralPath $recoverySource -Destination (Join-Path $folder '备份与恢复.md')
 Set-Content -LiteralPath (Join-Path $folder 'SHA256SUMS.txt') -Value "$digest  QuickGen.exe" -Encoding ASCII
 Compress-Archive -LiteralPath $folder -DestinationPath $zip
@@ -104,9 +114,9 @@ try {
   $actual=@($archive.Entries|Where-Object {$_.Name}|ForEach-Object {$_.Name})|Sort-Object
   if(Compare-Object $expected $actual){throw 'Unexpected generation package contents.'}
  }
- if($Stage -eq 'notes-rich'){
+ if($Stage -in @('notes-rich','tool-plugins')){
   $expected=@('QuickGen.exe','构建信息.json','使用说明.txt','备份与恢复.md','SHA256SUMS.txt','启动隔离候选.cmd')
-  $expected+=@(Get-ChildItem -LiteralPath (Join-Path $desktopRoot 'ui/vendor/licenses') -File | ForEach-Object {'第三方许可/'+$_.Name})
+  if($Stage -eq 'tool-plugins'){$expected+=@('第三方许可/lucide-static.txt','第三方许可/arke.txt','第三方许可/arke-attribution.txt','试用全局快捷键.cmd')}else{$expected+=@(Get-ChildItem -LiteralPath (Join-Path $desktopRoot 'ui/vendor/licenses') -File | ForEach-Object {'第三方许可/'+$_.Name})}
   $actual=@($archive.Entries|Where-Object {$_.Name}|ForEach-Object {($_.FullName.Replace('\','/') -split '/',2)[1]})
   if(Compare-Object ($expected|Sort-Object) ($actual|Sort-Object)){throw 'Unexpected notes-rich package contents.'}
  }

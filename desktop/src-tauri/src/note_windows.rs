@@ -1,8 +1,51 @@
 use tauri::{Manager,Emitter};
 use std::{collections::{BTreeMap,BTreeSet},sync::{Mutex,atomic::{AtomicBool,AtomicU64,Ordering}}};
 #[derive(Default)]
-pub struct FlushState { ready:Mutex<BTreeSet<String>>,pending:Mutex<BTreeMap<u64,BTreeMap<String,Option<Result<(),String>>>>>,next:AtomicU64,overview:AtomicBool,tab_regions:Mutex<BTreeMap<String,Vec<TabRect>>>,diagnostic_channels:Mutex<BTreeMap<String,tauri::ipc::Channel>> }
+pub struct FlushState { requested_top:Mutex<BTreeMap<String,bool>>, recent:Mutex<Vec<String>>, ready:Mutex<BTreeSet<String>>,pending:Mutex<BTreeMap<u64,BTreeMap<String,Option<Result<(),String>>>>>,next:AtomicU64,overview:AtomicBool,tab_regions:Mutex<BTreeMap<String,Vec<TabRect>>>,diagnostic_channels:Mutex<BTreeMap<String,tauri::ipc::Channel>> }
+pub(crate) fn top_preferences(app:&tauri::AppHandle)->Result<BTreeMap<String,bool>,String>{Ok(app.state::<FlushState>().requested_top.lock().map_err(|e|e.to_string())?.clone())}
 const TAB_MARGIN:f64=32.;
+static WINDOW_CREATION:Mutex<()>=Mutex::new(());
+
+pub(crate) fn disable_plugin(app:&tauri::AppHandle,root:&std::path::Path,revision:u64)->Result<crate::tool_registry::ToolRecord,String>{
+ use crate::tool_registry::{ToolId,Change};
+ let runtime=app.state::<crate::tool_windows::Runtime>();
+ let id=ToolId::Notes;
+ let ticket={
+  let _creation=WINDOW_CREATION.lock().map_err(|e|e.to_string())?;
+  runtime.begin_drain(id)?
+ };
+ let saved=flush_editors(app).and_then(|_|crate::storage::update_tool_dir(root,id,revision,Change::Enabled(false)));
+ let record=match saved{
+  Ok(record)=>record,
+  Err(error)=>{
+   runtime.finish_drain(id,ticket,false)?;
+   if let Err(release)=release_editors(app){return Err(format!("{error}，恢复编辑失败：{release}"))}
+   return Err(error)
+  }
+ };
+ runtime.finish_drain(id,ticket,true)?;
+ let state=app.state::<FlushState>();
+ state.overview.store(false,Ordering::SeqCst);
+ let mut errors=Vec::new();
+ for(label,child)in app.webview_windows(){
+  if label.starts_with("note-"){if let Err(error)=child.destroy(){errors.push(error.to_string());}}
+ }
+ state.recent.lock().map_err(|e|e.to_string())?.clear();
+ state.requested_top.lock().map_err(|e|e.to_string())?.clear();
+ crate::board::refresh_window_regions(app)?;
+ if !errors.is_empty(){return Err(format!("便签已停用，关闭窗口待重试：{}",errors.join("、")))}
+ Ok(record)
+}
+#[tauri::command]
+pub fn note_focus_recent(window:tauri::WebviewWindow)->Result<bool,String>{
+ if window.label()!="main"{return Err("main only".into())}
+ let app=window.app_handle();let recent=app.state::<FlushState>().recent.lock().map_err(|e|e.to_string())?.clone();
+ let visible=|label:&str|app.get_webview_window(label).filter(|w|w.is_visible().unwrap_or(false));
+ let target=recent.iter().rev().find_map(|id|visible(id)).or_else(||app.webview_windows().into_iter().filter(|(id,w)|id.starts_with("note-")&&w.is_visible().unwrap_or(false)).min_by_key(|(id,_)|id.clone()).map(|(_,w)|w));
+ let Some(target)=target else{return Ok(false)};
+ crate::board::refresh_layers(app)?;target.unminimize().map_err(|e|e.to_string())?;target.show().map_err(|e|e.to_string())?;target.set_focus().map_err(|e|e.to_string())?;crate::board::refresh_window_regions(app)?;
+ target.emit_to(target.label(),"note-focus-editor",()).map_err(|e|e.to_string())?;Ok(true)
+}
 pub(crate) fn overview_active(app:&tauri::AppHandle)->bool{app.state::<FlushState>().overview.load(Ordering::SeqCst)}
 #[derive(Clone,Debug,serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -17,7 +60,10 @@ fn clamp_sheet(area:crate::geometry::Rect,note:crate::geometry::Rect)->crate::ge
 #[tauri::command]
 pub fn notes_release(window:tauri::WebviewWindow)->Result<(),String>{
  if window.label()!="main"{return Err("main only".into())}
- for (id,child) in window.app_handle().webview_windows(){if id.starts_with("note-"){child.emit_to(child.label(),"note-flush-release",()).map_err(|e|e.to_string())?;}}
+ release_editors(window.app_handle())
+}
+pub(crate) fn release_editors(app:&tauri::AppHandle)->Result<(),String>{
+ for (id,child) in app.webview_windows(){if id.starts_with("note-"){child.emit_to(child.label(),"note-flush-release",()).map_err(|e|e.to_string())?;}}
  Ok(())
 }
 #[tauri::command]
@@ -25,13 +71,16 @@ pub fn note_flush_ack(window:tauri::WebviewWindow,token:u64,error:Option<String>
  let state=window.state::<FlushState>();let mut pending=state.pending.lock().map_err(|e|e.to_string())?;
  let row=pending.get_mut(&token).and_then(|p|p.get_mut(window.label())).ok_or("no pending note flush")?;
  if row.is_some(){return Err("duplicate note acknowledgement".into())}
+ if error.is_none(){window.state::<crate::tool_windows::Runtime>().flush_acknowledged(window.label(),crate::tool_registry::ToolId::Notes)?;}
  *row=Some(error.map_or(Ok(()),Err));Ok(())
 }
 #[tauri::command]
 pub async fn notes_flush(window:tauri::WebviewWindow)->Result<(),String>{
  if window.label()!="main"{return Err("main only".into())}
  let app=window.app_handle().clone();
- tauri::async_runtime::spawn_blocking(move||{
+ tauri::async_runtime::spawn_blocking(move||flush_editors(&app)).await.map_err(|e|e.to_string())?
+}
+pub(crate) fn flush_editors(app:&tauri::AppHandle)->Result<(),String>{
   let windows:Vec<_>=app.webview_windows().into_iter().filter(|(label,_)|label.starts_with("note-")).collect();
   let state=app.state::<FlushState>();
   // A newly created/rehydrated WebView may not have registered flush listeners.
@@ -56,7 +105,6 @@ pub async fn notes_flush(window:tauri::WebviewWindow)->Result<(),String>{
    }
   })();
   state.pending.lock().map_err(|e|e.to_string())?.remove(&token);result
- }).await.map_err(|e|e.to_string())?
 }
 
 #[tauri::command]
@@ -66,6 +114,10 @@ pub async fn note_open(window:tauri::WebviewWindow,id:String)->Result<(),String>
  let note:quickgen_desktop::notes::Note=serde_json::from_value(value).map_err(|e|e.to_string())?;
  if note.deleted{return Err("note_deleted".into())}
  let app=window.app_handle();
+ let _creation=WINDOW_CREATION.lock().map_err(|e|e.to_string())?;
+ let runtime=app.state::<crate::tool_windows::Runtime>();
+ let (generation,package)=runtime.active(crate::tool_registry::ToolId::Notes).ok_or("便签工具未启用")?;
+ app.state::<FlushState>().requested_top.lock().map_err(|e|e.to_string())?.insert(id.clone(),note.always_on_top);
  if let Some(existing)=app.get_webview_window(&id){rehome_window(&existing)?;existing.show().map_err(|e|e.to_string())?;return existing.set_focus().map_err(|e|e.to_string())}
  let monitors=window.available_monitors().map_err(|e|e.to_string())?;
  let monitor=monitors.iter().find(|m|m.name().is_some_and(|name|name==&note.monitor)).cloned()
@@ -73,15 +125,27 @@ pub async fn note_open(window:tauri::WebviewWindow,id:String)->Result<(),String>
  let area=monitor.work_area();let scale=monitor.scale_factor();
  let bounds=clamp_sheet(crate::geometry::Rect{x:area.position.x as f64/scale,y:area.position.y as f64/scale,width:area.size.width as f64/scale,height:area.size.height as f64/scale},crate::geometry::Rect{x:note.x,y:note.y,width:note.width,height:note.height});
  let trace=if crate::board::diagnostic_mode()=="generation-recovery"&&crate::runtime_paths::isolated().is_some(){"&generationTrace=1"}else{""};
- let builder=tauri::WebviewWindowBuilder::new(app,&id,tauri::WebviewUrl::App(format!("note.html?id={id}{trace}").into()))
+ let path=format!("/{id}/{}",package.info.entry);
+ let url=tauri::Url::parse(&format!("http://qgtool.localhost{path}?id={id}&generation={generation}{trace}")).map_err(|e|e.to_string())?;
+ runtime.bind_surface(crate::tool_registry::ToolId::Notes,generation,&id)?;
+ let allowed=url.clone();
+ let builder=tauri::WebviewWindowBuilder::new(app,&id,tauri::WebviewUrl::CustomProtocol(url))
+  .on_navigation(move|url|url==&allowed)
   .on_page_load(|window,payload|{if matches!(payload.event(),tauri::webview::PageLoadEvent::Started){if let Ok(mut ready)=window.state::<FlushState>().ready.lock(){ready.remove(window.label());}}})
   .title("便签").decorations(false).transparent(true).background_color(tauri::window::Color(0,0,0,0)).shadow(false).inner_size(bounds.width+TAB_MARGIN,bounds.height).min_inner_size(160.+TAB_MARGIN,120.)
-  .position(bounds.x-TAB_MARGIN,bounds.y).always_on_top(note.always_on_top).skip_taskbar(true).visible(false);
+  .position(bounds.x-TAB_MARGIN,bounds.y).always_on_top(crate::board::note_top_level(app,note.always_on_top)).skip_taskbar(true).visible(false);
  let builder=if let Some(root)=crate::runtime_paths::isolated(){builder.data_directory(root.join("webview"))}else{builder};
- let child=builder.build().map_err(|e|e.to_string())?;
- shape_note(&child)?;
+ let child=match builder.build(){Ok(child)=>child,Err(error)=>{runtime.revoke(&id)?;return Err(error.to_string())}};
+ // The hidden window can be created at the primary display's DPI. Place it
+ // using the saved monitor's physical coordinates before the editor appears.
+ if let Err(error)=place_note(&child,bounds,scale).and_then(|_|shape_note(&child)){
+  child.destroy().map_err(|e|e.to_string())?;
+  runtime.revoke(&id)?;
+  return Err(error)
+ }
  let handle=child.clone();
  child.on_window_event(move|event|{match event{
+  tauri::WindowEvent::Focused(true)=>{if let Ok(mut recent)=handle.state::<FlushState>().recent.lock(){recent.retain(|id|id!=handle.label());recent.push(handle.label().into());}},
   tauri::WindowEvent::CloseRequested{api,..}=>{api.prevent_close();let _=handle.emit_to(handle.label(),"note-hide-request",());},
   tauri::WindowEvent::Resized(_)|tauri::WindowEvent::ScaleFactorChanged{..}=>{
    if let Err(error)=shape_note(&handle){let _=handle.app_handle().emit_to("main","note-save-error",serde_json::json!({"id":handle.label(),"error":error}));}
@@ -129,10 +193,10 @@ pub async fn note_set_top(window:tauri::WebviewWindow,enabled:bool)->Result<serd
  let value=crate::resource_commands::note_get(window.clone(),id.clone()).await?;
  let note:quickgen_desktop::notes::Note=serde_json::from_value(value).map_err(|e|e.to_string())?;
  if note.deleted{return Err("note_deleted".into())}
- window.set_always_on_top(enabled).map_err(|e|e.to_string())?;
+ window.set_always_on_top(crate::board::note_top_level(window.app_handle(),enabled)).map_err(|e|e.to_string())?;
  match crate::resource_commands::note_patch(window.clone(),id,quickgen_desktop::notes::NotePatch::Flags{revision:note.flags_revision,resident:note.resident,always_on_top:enabled}).await{
-  Ok(value)=>Ok(value),
-  Err(error)=>{window.set_always_on_top(note.always_on_top).map_err(|rollback|format!("{error}; window rollback failed: {rollback}"))?;Err(error)}
+  Ok(value)=>{window.state::<FlushState>().requested_top.lock().map_err(|e|e.to_string())?.insert(window.label().into(),enabled);crate::board::refresh_window_regions(window.app_handle())?;Ok(value)},
+  Err(error)=>{window.set_always_on_top(crate::board::note_top_level(window.app_handle(),note.always_on_top)).map_err(|rollback|format!("{error}; window rollback failed: {rollback}"))?;Err(error)}
  }
 }
 
@@ -154,7 +218,13 @@ pub async fn note_restore(window:tauri::WebviewWindow,id:String)->Result<(),Stri
  let note:quickgen_desktop::notes::Note=serde_json::from_value(current).map_err(|e|e.to_string())?;
  if note.deleted{
   // Only discard a deleted editor; repeated restore must never discard a live draft.
-  if let Some(child)=window.app_handle().get_webview_window(&id){child.destroy().map_err(|e|e.to_string())?;}
+  {
+   let _creation=WINDOW_CREATION.lock().map_err(|e|e.to_string())?;
+   if let Some(child)=window.app_handle().get_webview_window(&id){
+    child.destroy().map_err(|e|e.to_string())?;
+    window.state::<crate::tool_windows::Runtime>().revoke(&id)?;
+   }
+  }
   crate::resource_commands::note_patch(window.clone(),id.clone(),quickgen_desktop::notes::NotePatch::Deleted{revision:note.revision,deleted:false}).await?;
  }else if !note.resident{
   crate::resource_commands::note_patch(window.clone(),id.clone(),quickgen_desktop::notes::NotePatch::Flags{revision:note.flags_revision,resident:true,always_on_top:note.always_on_top}).await?;
@@ -225,6 +295,9 @@ fn rehome_window(window:&tauri::WebviewWindow)->Result<(),String>{
  let current=crate::geometry::Rect{x:position.x as f64/scale+TAB_MARGIN,y:position.y as f64/scale,width:size.width as f64/scale-TAB_MARGIN,height:size.height as f64/scale};
  let bounds=clamp_sheet(crate::geometry::Rect{x:area.position.x as f64/scale,y:area.position.y as f64/scale,width:area.size.width as f64/scale,height:area.size.height as f64/scale},current);
  if bounds==current{return Ok(())}
+ place_note(window,bounds,scale)
+}
+fn place_note(window:&tauri::WebviewWindow,bounds:crate::geometry::Rect,scale:f64)->Result<(),String>{
  window.set_position(tauri::PhysicalPosition::new(((bounds.x-TAB_MARGIN)*scale).round() as i32,(bounds.y*scale).round() as i32)).map_err(|e|e.to_string())?;
  window.set_size(tauri::PhysicalSize::new(((bounds.width+TAB_MARGIN)*scale).round() as u32,(bounds.height*scale).round() as u32)).map_err(|e|e.to_string())
 }

@@ -29,7 +29,7 @@ window.quickgenGatewaySettings={async mount(content,invoke,fail){
   const id=crypto.randomUUID();const profile={schema_version:1,profile_id:'profile-'+id,connection_id:'gateway-'+id,account_id:account,base_url};
   // Plaintext is submitted once, never persisted by the WebView or returned by IPC.
   let token=form.elements.token.value;form.elements.token.value='';button.disabled=true;
-  try{await invoke('gateway_configure',{profile,token});await refresh();}catch(error){fail(error);}finally{token='';button.disabled=false;}
+  try{await invoke('gateway_configure',{profile,token});await refresh();}catch(error){fail(error?.message||error);}finally{token='';button.disabled=false;}
  };
  await refresh();
 }};

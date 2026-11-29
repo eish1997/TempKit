@@ -54,6 +54,14 @@ fn writer_lock(path:&Path)->Result<File,String> {
     file.try_lock().map_err(|e|format!("resource writer lock: {e}"))?;
     Ok(file)
 }
+
+/// Hold the same exclusive lease as the running host during an offline configuration change.
+pub fn lock_existing_store(root:&Path)->Result<(File,File),String>{
+    let directory=guard_directory(root)?;
+    if !root.join("metadata.sqlite").is_file(){return Err("缺少已有资源库".into())}
+    let writer=writer_lock(&root.join("writer.lock"))?;
+    Ok((directory,writer))
+}
 #[cfg(test)]
 fn archive_checkpoint(point:&str) {
     if std::env::var("QUICKGEN_ARCHIVE_CRASH_POINT").ok().as_deref()==Some(point) {std::process::exit(74);}

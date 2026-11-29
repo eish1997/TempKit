@@ -16,12 +16,14 @@ window.quickgenConnectionPages={
   ctx.root.innerHTML='<form autocomplete="off"><label>New API 地址<input name="address" type="url" required maxlength="512"></label><label>账号名称（英文或数字）<input name="account" required maxlength="64" pattern="[A-Za-z0-9_.-]+"></label><label>访问令牌<input name="token" type="password" required maxlength="4096" autocomplete="new-password"></label><p>保存创建一个新连接，不调用模型。返回或关闭会放弃未保存内容；令牌不会保留。</p><button type="submit">保存连接</button><p role="status"></p></form>';
   const form=ctx.root.querySelector('form'),button=form.querySelector('button'),status=form.querySelector('p[role]');
   form.elements.address.value=draft.address;form.elements.account.value=draft.account;
-  let attempted=false;
+  const help=form.querySelector('p');help.textContent='地址支持网关根地址或 /v1。保存创建新连接，不调用模型；返回或关闭不保留令牌。';
+  let attempted=false,inputRejected=false;
   form.onsubmit=async event=>{event.preventDefault();if(button.disabled||attempted)return;button.disabled=true;attempted=true;
+   if(inputRejected){ctx.fail('');inputRejected=false;}status.textContent='正在保存连接…';
    const id=crypto.randomUUID(),profile={schema_version:1,profile_id:'profile-'+id,connection_id:'gateway-'+id,account_id:form.elements.account.value.trim(),base_url:form.elements.address.value.trim()};
    let token=form.elements.token.value;form.elements.token.value='';
-   try{await ctx.invoke('gateway_configure',{profile,token});status.textContent='连接已保存，请返回列表进行检测。';}
-   catch(e){ctx.fail(e);status.textContent='未确认保存结果，请返回列表核对后再操作，避免重复创建。';}
+   try{const saved=await ctx.invoke('gateway_configure',{profile,token});if(!ctx.active())return;if(saved?.id!==profile.connection_id||saved.status!=='unverified')throw Error('未收到有效的保存回执');status.textContent='连接已保存，请返回列表进行检测。';}
+   catch(e){if(!ctx.active())return;ctx.fail(e?.message||e);if(e?.code==='invalid_input'){inputRejected=true;attempted=false;button.disabled=false;status.textContent='连接未保存，请修改后重新输入令牌并保存。';}else{status.textContent='未确认保存结果，请返回列表核对后再操作，避免重复创建。';}}
    finally{token='';}
   };
  }};},
