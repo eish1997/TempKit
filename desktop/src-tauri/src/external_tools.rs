@@ -48,7 +48,7 @@ impl Drop for Handle {fn drop(&mut self){unsafe{let _=WinHttpCloseHandle(self.0)
 fn download(file:&mut fs::File)->Result<(),String>{
     let start=std::time::Instant::now();
     unsafe{
-        let session=Handle::new(WinHttpOpen(w!("QuickGen/0.1 ArkeInstaller"),WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,PCWSTR::null(),PCWSTR::null(),0))?;
+        let session=Handle::new(WinHttpOpen(w!("TempKit/0.1 ArkeInstaller"),WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,PCWSTR::null(),PCWSTR::null(),0))?;
         WinHttpSetTimeouts(session.0,10000,15000,15000,15000).map_err(|e|e.to_string())?;
         let connection=Handle::new(WinHttpConnect(session.0,w!("github.com"),443,0))?;
         let request=Handle::new(WinHttpOpenRequest(connection.0,w!("GET"),w!("/Koimsurai/Arke/releases/download/v0.9.2/arke-0.9.2.exe"),PCWSTR::null(),PCWSTR::null(),std::ptr::null(),WINHTTP_FLAG_SECURE))?;
@@ -118,7 +118,7 @@ pub async fn tools_launch_arke(window:tauri::WebviewWindow)->Result<(),String>{
         let exe=executable(&root)?;regular(&exe)?;
         let mut command=std::process::Command::new(&exe); command.current_dir(exe.parent().ok_or("Arke 路径无效")?);
         // Arke handles its existing resident instance. Do not modify its settings or
-        // force it to quit when QuickGen closes or this entry is removed.
+        // force it to quit when TempKit closes or this entry is removed.
         if crate::runtime_paths::isolated().is_some(){
             let profile=root.join("arke-test-profile");directory(&profile)?;
             command.env("APPDATA",&profile).env("LOCALAPPDATA",&profile)

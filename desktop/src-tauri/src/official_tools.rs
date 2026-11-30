@@ -8,15 +8,15 @@ const CATALOG: &str = include_str!("../official-tools.json");
 pub(crate) const MAX_PACKAGE: usize = 2 * 1024 * 1024;
 const MAX_FILES: usize = 64;
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct Approved {
-    id: ToolId,
-    version: String,
-    host_api: u32,
+pub(crate) struct Approved {
+    pub id: ToolId,
+    pub version: String,
+    pub host_api: u32,
     entry: String,
-    contributions: Contributions,
-    sha256: String,
+    pub contributions: Contributions,
+    pub sha256: String,
     files: BTreeMap<String, String>,
 }
 
@@ -32,7 +32,7 @@ struct Archive<'a> {
     files: Vec<Member<'a>>,
 }
 
-#[derive(Deserialize, Serialize, PartialEq)]
+#[derive(Clone, Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Contributions {
     panel: PanelEntry,
@@ -41,7 +41,7 @@ pub struct Contributions {
     shortcut: DefaultShortcut,
 }
 
-#[derive(Deserialize, Serialize, PartialEq)]
+#[derive(Clone, Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct PanelEntry {
     label: String,
@@ -50,7 +50,7 @@ struct PanelEntry {
     context_action: String,
 }
 
-#[derive(Deserialize, Serialize, PartialEq)]
+#[derive(Clone, Deserialize, Serialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 struct DefaultShortcut {
     action: String,
@@ -117,11 +117,18 @@ fn safe_name(name: &str) -> bool {
 }
 
 pub fn verify(bytes: &[u8]) -> Result<VerifiedPackage, String> {
+    verify_authorized(bytes, None)
+}
+
+pub(crate) fn verify_authorized(bytes: &[u8], authorization: Option<&[u8]>) -> Result<VerifiedPackage, String> {
     if bytes.len() > MAX_PACKAGE {
         return Err("工具包超出大小限制".into());
     }
     let hash = digest(bytes);
-    let catalog: Vec<Approved> = serde_json::from_str(CATALOG).map_err(|_| "官方工具目录无效")?;
+    let mut catalog: Vec<Approved> = serde_json::from_str(CATALOG).map_err(|_| "官方工具目录无效")?;
+    if let Some(signed) = authorization {
+        catalog.extend(crate::online_tools::verify_catalog(signed)?.packages.into_iter().filter(|p|p.compatible()).map(|p|p.approved));
+    }
     let approved = catalog.into_iter().find(|item| item.sha256 == hash)
         .ok_or("此工具包未获当前宿主批准")?;
     let archive: Archive = serde_json::from_slice(bytes).map_err(|_| "工具包格式无效")?;
@@ -152,6 +159,11 @@ pub fn verify(bytes: &[u8]) -> Result<VerifiedPackage, String> {
         sha256: hash, file_count: files.len(), installed_bytes, contributions: approved.contributions,
     };
     Ok(VerifiedPackage { info, files })
+}
+
+pub(crate) fn compatible_approval(item: &Approved) -> bool {
+    let Ok(catalog) = serde_json::from_str::<Vec<Approved>>(CATALOG) else { return false };
+    item.host_api == HOST_API_VERSION && catalog.iter().any(|base|base.id == item.id && base.entry == item.entry && base.contributions == item.contributions)
 }
 
 #[tauri::command]

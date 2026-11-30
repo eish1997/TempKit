@@ -43,18 +43,26 @@ fn read_bytes(path: &Path) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 fn read_version(path: &Path) -> Result<VerifiedPackage, String> {
-    let package = official_tools::verify(&read_bytes(path)?)?;
+    let bytes=read_bytes(path)?;
+    let authorization=read_authorization(path)?;
+    let package = official_tools::verify_authorized(&bytes,authorization.as_deref())?;
     if path.file_name().and_then(|s| s.to_str()) != Some(package.info.sha256.as_str()) {
         return Err("工具版本目录与包身份不符".into());
     }
     Ok(package)
 }
 
+fn read_authorization(path:&Path)->Result<Option<Vec<u8>>,String>{
+    let file=path.join("authorization.json");
+    if !file.try_exists().map_err(|e|e.to_string())?{return Ok(None)}
+    Ok(Some(crate::online_tools::read_bounded(&file,crate::online_tools::MAX_CATALOG)?))
+}
+
 pub fn installed(root: &Path, id: ToolId, record: &ToolRecord) -> Result<VerifiedPackage, String> {
     let version = record.installed_version.as_deref().ok_or("工具未安装")?;
-    let hash = official_tools::approved_digest(id, version)?;
-    if record.installed_sha256.as_ref().is_some_and(|saved|saved!=&hash){return Err("已登记的工具包身份与批准版本不符".into())}
-    read_version(&version_dir(root, id, &hash, false)?)
+    let hash = match &record.installed_sha256 {Some(h)=>h.clone(),None=>official_tools::approved_digest(id,version)?};
+    let package=read_version(&version_dir(root, id, &hash, false)?)?;
+    if package.info.id!=id || package.info.version!=version{return Err("已登记工具与版本目录不符".into())}Ok(package)
 }
 
 pub fn recovery_config(app:&tauri::AppHandle)->Result<serde_json::Value,String>{
@@ -70,11 +78,12 @@ pub fn recovery_config(app:&tauri::AppHandle)->Result<serde_json::Value,String>{
         };
         let Some(version)=record.installed_version.as_deref() else{continue};
         let result=(||{
-            let hash=official_tools::approved_digest(id,version)?;
-            let bytes=read_bytes(&version_dir(&root,id,&hash,false)?)?;
-            let info=official_tools::verify(&bytes)?.info;
+            let info=installed(&root,id,&record)?.info;
+            let hash=info.sha256.clone();
+            let dir=version_dir(&root,id,&hash,false)?;
+            let bytes=read_bytes(&dir)?;
             if info.id!=id||info.sha256!=hash||record.installed_sha256.as_ref().is_some_and(|saved|*saved!=hash){return Err("工具包身份不符".into())}
-            Ok(json!({"version":version,"sha256":hash,"data":STANDARD.encode(bytes)}))
+            Ok(json!({"version":version,"sha256":hash,"data":STANDARD.encode(bytes),"authorization":read_authorization(&dir)?.map(|b|STANDARD.encode(b))}))
         })();
         packages.insert(id.key().into(),result.unwrap_or_else(|e:String|json!({"version":version,"unavailable":e})));
     }
@@ -84,20 +93,32 @@ pub fn recovery_config(app:&tauri::AppHandle)->Result<serde_json::Value,String>{
 }
 
 fn install(root: &Path, bytes: &[u8], expected: u64) -> Result<ToolRecord, String> {
-    let verified = official_tools::verify(bytes)?;
+    install_authorized(root,bytes,expected,None)
+}
+
+pub(crate) fn install_authorized(root: &Path, bytes: &[u8], expected: u64, authorization:Option<&[u8]>) -> Result<ToolRecord, String> {
+    let verified = official_tools::verify_authorized(bytes,authorization)?;
     let info = &verified.info;
     let _guard = INSTALL.lock().map_err(|e| e.to_string())?;
     let current = crate::storage::tool_record_dir(root, info.id)?;
     if current.revision != expected { return Err("工具配置已改变，请重新读取".into()); }
     if current.removal_pending{return Err("请先重试完成卸载".into())}
+    if let Some(version)=&current.installed_version {
+        let old=semver::Version::parse(version).map_err(|_|"现有工具版本无效")?;
+        let new=semver::Version::parse(&info.version).map_err(|_|"工具包版本无效")?;
+        if new<old || (new==old && current.installed_sha256.as_ref().is_some_and(|h|h!=&info.sha256)){return Err("拒绝降级或同版本替换工具，请核对版本".into())}
+    }
     if current.enabled && current.installed_version.as_deref() != Some(&info.version) {
         return Err("请先停用工具再更新".into());
     }
-    stage(root,bytes,info)?;
+    stage_authorized(root,bytes,info,authorization)?;
     crate::storage::update_tool_dir(root, info.id, expected, Change::Install(&info.version,&info.sha256))
 }
 
 fn stage(root:&Path,bytes:&[u8],info:&crate::official_tools::PackageInfo)->Result<(),String>{
+    stage_authorized(root,bytes,info,None)
+}
+fn stage_authorized(root:&Path,bytes:&[u8],info:&crate::official_tools::PackageInfo,authorization:Option<&[u8]>)->Result<(),String>{
     fs::create_dir_all(root).map_err(|e| e.to_string())?;
     let version = version_dir(root, info.id, &info.sha256, true)?;
     match fs::symlink_metadata(&version) {
@@ -107,6 +128,10 @@ fn stage(root:&Path,bytes:&[u8],info:&crate::official_tools::PackageInfo)->Resul
                 std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(|e| e.to_string())?.as_nanos(),
                 NEXT.fetch_add(1, Ordering::Relaxed)));
             fs::create_dir(&stage).map_err(|e| e.to_string())?;
+            if let Some(bytes)=authorization {
+                let mut auth=fs::OpenOptions::new().write(true).create_new(true).open(stage.join("authorization.json")).map_err(|e|e.to_string())?;
+                auth.write_all(bytes).and_then(|_|auth.sync_all()).map_err(|e|e.to_string())?;
+            }
             let mut file = fs::OpenOptions::new().write(true).create_new(true)
                 .open(stage.join("official.qgtool")).map_err(|e| e.to_string())?;
             file.write_all(bytes).and_then(|_| file.sync_all()).map_err(|e| e.to_string())?;
@@ -176,6 +201,13 @@ fn uninstall(root:&Path,id:ToolId,expected:u64)->Result<ToolRecord,String>{
     match fs::symlink_metadata(&dir){
         Ok(_)=>{
             managed_directory(&dir,false)?;
+            let authorization=dir.join("authorization.json");
+            match fs::symlink_metadata(&authorization){
+                Ok(meta) if meta.is_file() && meta.file_attributes() & 0x400 == 0=>fs::remove_file(authorization).map_err(|e|e.to_string())?,
+                Ok(_)=>return Err("工具授权文件类型无效".into()),
+                Err(e) if e.kind()==std::io::ErrorKind::NotFound=>(),
+                Err(e)=>return Err(e.to_string())
+            }
             let file=dir.join("official.qgtool");
             match fs::symlink_metadata(&file){
                 Ok(meta) if meta.is_file() && meta.file_attributes() & 0x400 == 0=>fs::remove_file(file).map_err(|e|e.to_string())?,

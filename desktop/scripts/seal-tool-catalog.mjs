@@ -1,0 +1,11 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import {createHash} from 'node:crypto';
+const directory=process.argv[2];
+const payload=fs.readFileSync(path.join(directory,'catalog.payload.json'),'utf8');
+const signature=fs.readFileSync(path.join(directory,'catalog.payload.json.sig'),'utf8').trim();
+const catalog=JSON.parse(payload);
+fs.writeFileSync(path.join(directory,'catalog.json'),JSON.stringify({payload,signature}),{flag:'wx'});
+const hashes=Object.fromEntries(fs.readdirSync(directory).filter(n=>n.endsWith('.qgtool')||n==='catalog.json').map(n=>[n,createHash('sha256').update(fs.readFileSync(path.join(directory,n))).digest('hex')]));
+fs.writeFileSync(path.join(directory,'SHA256SUMS.txt'),Object.entries(hashes).map(([n,h])=>`${h}  ${n}`).join('\n')+'\n',{flag:'wx'});
+fs.writeFileSync(path.join(directory,'catalog-identity.json'),JSON.stringify({repository:catalog.repository,sequence:catalog.sequence,published:false,sha256:hashes},null,2)+'\n',{flag:'wx'});

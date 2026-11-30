@@ -31,7 +31,7 @@ try{
 finally{
  $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=$prior
  if($child){
-  $main=@([RichTestDesktop]::Windows($desktop,$child.processId)|Where-Object {$_.title -eq 'QuickGen'})
+  $main=@([RichTestDesktop]::Windows($desktop,$child.processId)|Where-Object {$_.title -eq 'TempKit'})
   if($main.Count){[RichTestDesktop]::CloseMain($main[0].handle,$child.processId)}
   $until=[DateTime]::UtcNow.AddSeconds(20)
   while([RichTestDesktop]::ExitCode($child.process) -eq 259 -and [DateTime]::UtcNow -lt $until){Start-Sleep -Milliseconds 200}

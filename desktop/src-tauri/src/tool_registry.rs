@@ -156,6 +156,7 @@ pub fn tools_read(window: tauri::WebviewWindow) -> Result<Value, String> {
         "hostApiVersion": HOST_API_VERSION,
         "externalProgress": {"arke":crate::external_tools::progress()?},
         "catalog": crate::official_tools::catalog_entries()?,
+        "online": crate::online_tools::snapshot(&crate::runtime_paths::data(window.app_handle())?),
         "runtime": {"ink":window.state::<crate::tool_windows::Runtime>().state(ToolId::Ink)?,
                     "notes":window.state::<crate::tool_windows::Runtime>().state(ToolId::Notes)?},
         "inkDisable": crate::ink_windows::disable_status(window.app_handle())?,

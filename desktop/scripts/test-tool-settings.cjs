@@ -38,7 +38,7 @@ test('lost install reply reads the committed record without resending', async ()
   try {
     assert.equal(installs, 1);
     assert.match(root.querySelector('[data-tool=ink]').textContent, /1\.0\.1 · 已停用/);
-    assert.match(root.querySelector('[role=status]').textContent, /已核对安装状态/);
+    assert.match(root.querySelector('#tool-operation-status').textContent, /已核对安装状态/);
   } finally { dom.window.close(); }
 });
 

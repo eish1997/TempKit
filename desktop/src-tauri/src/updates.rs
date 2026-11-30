@@ -62,7 +62,7 @@ async fn check(app:tauri::AppHandle)->Result<(),String>{
         let Some(mut update)=updater.check().await.map_err(|e|format!("无法检查更新：{e}"))? else {
             report(&app,|s|{s.phase="current".into();s.version=None;s.notes=None;});return Ok(())
         };
-        if !download_allowed(&update){return Err("更新下载地址不属于 QuickGen 官方发布源".into())}
+        if !download_allowed(&update){return Err("更新下载地址不属于 TempKit 官方发布源".into())}
         update.timeout=Some(Duration::from_secs(300));
         let directory=crate::runtime_paths::data(&app)?.join("update-cache");
         let _parent_guard=quickgen_desktop::resources::guard_export_directory(directory.parent().ok_or("无效更新目录")?)?;
@@ -197,7 +197,7 @@ pub fn start(app:&tauri::AppHandle){
   assert_eq!(fs::read(first).unwrap(),b"partial older attempt");
  }
  #[test]fn only_official_https_installer_is_accepted(){
-  assert!(trusted_url(&url::Url::parse("https://github.com/eish1997/TempKit/releases/download/v0.2.1/QuickGen.exe").unwrap()));
+  assert!(trusted_url(&url::Url::parse("https://github.com/eish1997/TempKit/releases/download/v0.2.1/TempKit.exe").unwrap()));
   for input in ["http://github.com/eish1997/TempKit/releases/download/v1/x.exe","https://github.com/other/TempKit/releases/download/v1/x.exe","https://github.com.evil.test/eish1997/TempKit/releases/download/v1/x.exe","https://name@github.com/eish1997/TempKit/releases/download/v1/x.exe","https://github.com/eish1997/TempKit/releases/download/v1/x.zip"]{
    assert!(!trusted_url(&url::Url::parse(input).unwrap()),"{input}");
   }

@@ -8,7 +8,7 @@ window.quickgenUpdateSettings={page(){return {title:'版本与更新',mount:asyn
  let disposed=false,state=null,busy=false,sequence=0,readError=null,actionError=null;
  const fail=(error,action=false)=>{if(disposed)return;if(action)actionError=String(error);else readError=String(error);ctx.fail(error);};
  const clear=action=>{const error=action?actionError:readError;if(error)ctx.clearError?.(error);if(action)actionError=null;else readError=null;};
- const paint=s=>{state=s;version.textContent='QuickGen '+s.currentVersion;
+ const paint=s=>{state=s;version.textContent='TempKit '+s.currentVersion;
   const phases={idle:'尚未检查更新',checking:'正在检查更新…',current:'当前已是最新版本',downloading:'正在下载 '+(s.version||'')+'…',ready:'新版本 '+(s.version||'')+' 已下载',saving:'正在保存并备份，准备更新…',installing:'正在启动安装程序…',error:'更新未完成，可重试'};
   status.textContent=(phases[s.phase]||s.phase)+(s.error?'\n'+s.error:'');
   if(s.phase==='downloading'&&s.total)status.textContent+=' '+Math.min(100,Math.round(100*s.bytes/s.total))+'%';

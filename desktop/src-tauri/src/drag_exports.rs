@@ -37,7 +37,7 @@ impl ResourceService {
    for offset in 0..count{
     let index=(start+offset)%count;let entry=&entries[index];
     let name=entry.file_name();let name=name.to_string_lossy();
-    let digest=name.strip_prefix("QuickGen-").and_then(|s|s.rsplit_once('.')).filter(|(hash,ext)|hash.len()==64&&hash.bytes().all(|c|c.is_ascii_hexdigit()&&!c.is_ascii_uppercase())&&matches!(*ext,"png"|"jpg"|"webp")).map(|(hash,_)|hash);
+    let digest=name.strip_prefix("TempKit-").or_else(||name.strip_prefix("QuickGen-")).and_then(|s|s.rsplit_once('.')).filter(|(hash,ext)|hash.len()==64&&hash.bytes().all(|c|c.is_ascii_hexdigit()&&!c.is_ascii_uppercase())&&matches!(*ext,"png"|"jpg"|"webp")).map(|(hash,_)|hash);
     let Some(digest)=digest else{retained+=1;continue};
     let cleaned=(||->Result<(),String>{
      let mut file=fs::OpenOptions::new().access_mode(0x80000000|0x00010000).share_mode(1).custom_flags(0x00200000).open(entry.path()).map_err(|e|e.to_string())?;
@@ -62,7 +62,7 @@ impl ResourceService {
   fs::create_dir_all(&directory).map_err(|e|e.to_string())?;
   let _guard=guard_directory(&directory)?;
   let digest=format!("{:x}",Sha256::digest(&bytes));
-  let path=directory.join(format!("QuickGen-{digest}.{extension}"));
+  let path=directory.join(format!("TempKit-{digest}.{extension}"));
   // Never follow a pre-existing redirect or overwrite external modifications.
   if path.exists(){return lease(path,_guard,&bytes)}
   let mut used=0u64;
@@ -108,6 +108,15 @@ mod tests {
   let(mut service,id,_)=fixture();let dir=service.root.join("drag-exports");fs::create_dir_all(&dir).unwrap();
   let pending=dir.join("pending-test");fs::File::create(&pending).unwrap().set_len(EXPORT_BUDGET).unwrap();
   assert!(service.prepare_drag_copy(&id).err().unwrap().contains("budget"));assert_eq!(fs::metadata(pending).unwrap().len(),EXPORT_BUDGET);assert!(service.read(&id).is_ok());
+ }
+ #[cfg(windows)]
+ #[test]fn branded_copies_and_legacy_copies_share_safe_cleanup(){
+  let(mut service,id,bytes)=fixture();let copy=service.prepare_drag_copy(&id).unwrap();
+  assert!(copy.path.file_name().unwrap().to_string_lossy().starts_with("TempKit-"));
+  let path=copy.path.clone();drop(copy);
+  let legacy=path.with_file_name(path.file_name().unwrap().to_string_lossy().replacen("TempKit-","QuickGen-",1));
+  fs::copy(&path,&legacy).unwrap();assert_eq!(service.clean_drag_copies().unwrap()["removed"],2);
+  assert_eq!(service.read(&id).unwrap().1,bytes);
  }
  #[cfg(windows)]
  #[test]fn explicit_cleanup_preserves_leases_modified_files_and_originals(){

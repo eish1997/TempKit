@@ -13,13 +13,20 @@ window.quickgenToolSettings = {page() {
     install.className = 'settings-entry';
     install.textContent = '安装官方工具包';
     const status = document.createElement('p');
+    status.id='tool-operation-status';
     status.setAttribute('role', 'status');
-    ctx.root.append(list, install, picker, status);
+    const toolbar=document.createElement('div');toolbar.className='tool-library-toolbar';
+    const all=button('全部',()=>{filter='all';return refresh().catch(readFailed);});
+    const installed=button('已安装',()=>{filter='installed';return refresh().catch(readFailed);});
+    const check=button('检查更新',()=>refreshOnline());check.id='tool-check-updates';
+    const onlineStatus=document.createElement('p');onlineStatus.className='tool-catalog-status';onlineStatus.setAttribute('role','status');
+    toolbar.append(all,installed,check);
+    ctx.root.append(toolbar,onlineStatus,list, install, picker, status);
     const retryRead=document.createElement('button');
     retryRead.type='button';retryRead.textContent='重新读取工具状态';retryRead.hidden=true;
     ctx.root.append(retryRead);
     retryRead.onclick=()=>refresh().then(()=>{retryRead.hidden=true;install.disabled=false;}).catch(error=>ctx.fail(error));
-    let state, refreshSequence=0, pollTimer;
+    let state, refreshSequence=0, pollTimer, filter='all';
     ctx.onDispose?.(()=>clearTimeout(pollTimer));
     async function addArke(record){
       if(changing)return;changing=true;
@@ -33,6 +40,24 @@ window.quickgenToolSettings = {page() {
     function failed(id,error){errors.set(id,error);ctx.fail(error);}
     function recovered(id){if(errors.has(id)){ctx.clearError?.(errors.get(id));errors.delete(id);}}
     let changing = false;
+    async function refreshOnline(){
+      if(changing)return;changing=true;check.disabled=true;onlineStatus.textContent='正在检查官方工具库…';
+      try{await ctx.invoke('tools_refresh_catalog');recovered('catalog');}
+      catch(error){if(ctx.active())failed('catalog',error);}
+      finally{changing=false;if(ctx.active())await refresh().catch(readFailed);}
+    }
+    async function download(id,entry,record){
+      if(changing)return;changing=true;
+      status.textContent='正在下载安装…';
+      const work=ctx.invoke('tools_download_install',{id,sha256:entry.sha256,expectedRevision:record.revision});
+      refresh().catch(readFailed);
+      try{
+        const saved=await work;
+        if(!record.installedVersion)await ctx.invoke('tools_set_enabled',{id,enabled:true,expectedRevision:saved.revision,clearRevision:null});
+        if(ctx.active()){recovered(id);status.textContent=record.installedVersion?'已更新，可重新启用':'已安装并启用';}
+      }catch(error){if(ctx.active()){status.textContent='操作结果需核对，以下为宿主最新状态。';failed(id,error);}}
+      finally{changing=false;if(ctx.active())await refresh().catch(readFailed);}
+    }
     async function setEnabled(id, enabled, clearRevision, expectedRevision) {
       if (changing) return;
       changing = true;
@@ -70,7 +95,12 @@ window.quickgenToolSettings = {page() {
       clearTimeout(pollTimer);
       const progress=state.externalProgress?.arke;
       const preparing=['downloading','verifying'].includes(progress?.phase);
-      if(preparing||changing)pollTimer=setTimeout(()=>{if(ctx.active())refresh().catch(readFailed);},800);
+      const online=state.online, operation=online?.progress;
+      const working=['checking','downloading','installing'].includes(operation?.phase);
+      check.disabled=changing||working;
+      all.setAttribute('aria-pressed',String(filter==='all'));installed.setAttribute('aria-pressed',String(filter==='installed'));
+      onlineStatus.textContent=online?.error || operation?.error || (working ? operation.phase==='checking'?'正在检查官方工具库…':operation.phase==='installing'?'正在校验安装…':'正在下载 · '+((operation.bytes||0)/1024).toFixed(0)+' KB' : online?.available?'官方工具库 · 已验证目录 '+online.sequence:'检查更新以获取官方在线工具');
+      if(preparing||changing||working)pollTimer=setTimeout(()=>{if(ctx.active())refresh().catch(readFailed);},800);
       list.replaceChildren();
       const order=Object.keys(state.catalog).sort((a,b)=>state.tools[a].order-state.tools[b].order);
       let dragging=null;
@@ -82,6 +112,7 @@ window.quickgenToolSettings = {page() {
       for (const [index,id] of order.entries()) {
         const definition=state.catalog[id];
         const record = state.tools[id];
+        if(filter==='installed'&&!record.installedVersion)continue;
         const runtime=state.runtime?.[id];
         const row = document.createElement('div');
         row.dataset.tool = id;
@@ -97,6 +128,20 @@ window.quickgenToolSettings = {page() {
         const summary=document.createElement('div');
         summary.className='tool-summary';summary.append(label,document.createTextNode('　'+detail));
         row.append(summary);
+        const entry=online?.entries?.find(item=>item.id===id);
+        if(entry && definition.kind!=='external'){
+          const description=document.createElement('p');description.className='tool-online-description';description.textContent=entry.description;row.append(description);
+          const compare=(a,b)=>{const x=a.split('.').map(Number),y=b.split('.').map(Number);for(let i=0;i<3;i++){if(x[i]!==y[i])return x[i]-y[i];}return 0;};
+          const newer=!record.installedVersion||compare(entry.version,record.installedVersion)>0;
+          if(newer){
+            const action=button(!entry.compatible?'需更新 TempKit':record.installedVersion?'更新至 '+entry.version:'下载安装',()=>download(id,entry,record));
+            action.dataset.onlineInstall=id;
+            action.disabled=!entry.compatible||changing||working||record.enabled||record.removalPending;
+            row.append(action);
+            if(record.enabled){const hint=document.createElement('span');hint.className='tool-update-hint';hint.textContent='先停用并保存，再更新';row.append(hint);}
+            if(!entry.compatible)description.textContent+=' · 需要 TempKit '+entry.minHostVersion+' 或兼容的新宿主';
+          }
+        }
         if(definition.kind==='external'){
           summary.replaceChildren(label,document.createTextNode('　'+(preparing?
             (progress.phase==='verifying'?'正在校验…':'正在下载 · '+((progress.bytes||0)/1048576).toFixed(1)+' MB'):
@@ -190,5 +235,6 @@ window.quickgenToolSettings = {page() {
       }
     };
     await refresh().catch(readFailed);
+    if(ctx.active()&&state?.online&&!state.online.available&&!state.online.error&&!state.online.progress?.error)await refreshOnline();
   }};
 }};

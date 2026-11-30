@@ -1,4 +1,6 @@
-# QuickGen Windows 宿主
+# TempKit Windows 宿主
+
+> 产品现名 **TempKit**，主仓库 `eish1997/TempKit`，工具仓库 `eish1997/TempKit-Tools`。历史文档、内部协议与数据路径中的 QuickGen 标识保留兼容。
 
 > 2026-11-24 最新日常版已更新并启动：ACB65A1A1B89，统一禁用网页默认右键菜单，保留自定义右键。自动验证通过，实际桌面效果待观察；旧版备份及完整SHA见设置整理计划末尾。
 

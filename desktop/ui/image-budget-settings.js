@@ -1,6 +1,6 @@
 'use strict';
 window.quickgenImageBudget={async mount(content,invoke,fail,options={}){
- content.innerHTML='<p id="budget-status" role="status">正在读取调用额度…</p><p>这是 QuickGen 本地调用限额，不是 New API 余额或实际账单。按已核验的单次费用上限预留。模型费用尚未核验时不会发送请求；重试保存结果不会再次预留额度。</p><form><label>调用总额度（人民币元）<input name="amount" inputmode="decimal" required maxlength="20" placeholder="例如：2.00"></label><p>一经设置，当前版本不支持修改。保存额度本身不会调用模型。</p><div class="actions"><button type="button" id="budget-back">返回连接</button><button type="submit">保存总额度</button></div></form>';
+ content.innerHTML='<p id="budget-status" role="status">正在读取调用额度…</p><p>这是 TempKit 本地调用限额，不是 New API 余额或实际账单。按已核验的单次费用上限预留。模型费用尚未核验时不会发送请求；重试保存结果不会再次预留额度。</p><form><label>调用总额度（人民币元）<input name="amount" inputmode="decimal" required maxlength="20" placeholder="例如：2.00"></label><p>一经设置，当前版本不支持修改。保存额度本身不会调用模型。</p><div class="actions"><button type="button" id="budget-back">返回连接</button><button type="submit">保存总额度</button></div></form>';
  const form=content.querySelector('form'),status=content.querySelector('#budget-status'),button=form.querySelector('[type=submit]');let alive=true,busy=false,loaded=false,saved=false;
  const controls=()=>{button.disabled=busy||!loaded||saved;form.elements.amount.disabled=busy||!loaded||saved;};
  const yuan=value=>(value/1000000).toFixed(6).replace(/0+$/,'').replace(/\.$/,'');

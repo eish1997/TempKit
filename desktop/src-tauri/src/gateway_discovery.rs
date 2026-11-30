@@ -46,7 +46,7 @@ fn download_image_url(url:&url::Url)->Result<Vec<u8>,String>{
  let target:Vec<u16>=target.encode_utf16().chain(Some(0)).collect();
  let start=std::time::Instant::now();
  unsafe{
-  let session=Handle::new(WinHttpOpen(w!("QuickGen/0.1"),WINHTTP_ACCESS_TYPE_NO_PROXY,PCWSTR::null(),PCWSTR::null(),0))?;
+  let session=Handle::new(WinHttpOpen(w!("TempKit/0.1"),WINHTTP_ACCESS_TYPE_NO_PROXY,PCWSTR::null(),PCWSTR::null(),0))?;
   WinHttpSetTimeouts(session.0,5000,5000,5000,5000).map_err(|_|"image timeout configuration failed")?;
   let connection=Handle::new(WinHttpConnect(session.0,PCWSTR(host.as_ptr()),url.port_or_known_default().ok_or("missing image port")?,0))?;
   let flags=if url.scheme()=="https"{WINHTTP_FLAG_SECURE}else{WINHTTP_OPEN_REQUEST_FLAGS(0)};
@@ -80,7 +80,7 @@ fn exchange(profile:&GatewayProfile,secret:Secret,edit:Option<&crate::image_prot
  if let Some(body)=edit{header.0.extend(format!("Content-Type: {}\r\n",body.content_type).encode_utf16());}
  let start=std::time::Instant::now();
  unsafe{
-  let session=Handle::new(WinHttpOpen(w!("QuickGen/0.1"),WINHTTP_ACCESS_TYPE_NO_PROXY,PCWSTR::null(),PCWSTR::null(),0))?;
+  let session=Handle::new(WinHttpOpen(w!("TempKit/0.1"),WINHTTP_ACCESS_TYPE_NO_PROXY,PCWSTR::null(),PCWSTR::null(),0))?;
   WinHttpSetTimeouts(session.0,5000,5000,5000,if edit.is_some(){90000}else{5000}).map_err(|_|"network timeout configuration failed")?;
   let connection=Handle::new(WinHttpConnect(session.0,PCWSTR(host.as_ptr()),url.port_or_known_default().ok_or("missing gateway port")?,0))?;
   let flags=if url.scheme()=="https"{WINHTTP_FLAG_SECURE}else{WINHTTP_OPEN_REQUEST_FLAGS(0)};

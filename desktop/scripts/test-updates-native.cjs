@@ -86,7 +86,7 @@ function hittable(selector) {
   await board.click('#settings');manager=await webview('manager');
   await until(()=>manager.evaluate("typeof document.querySelector('#settings-updates')?.onclick==='function'"),'settings ready');
   await manager.click('#settings-updates');
-  await until(()=>manager.evaluate(`document.body.textContent.includes(${JSON.stringify("QuickGen "+version)})`),'update page ready');
+  await until(()=>manager.evaluate(`document.body.textContent.includes(${JSON.stringify(require('../src-tauri/tauri.conf.json').productName+" "+version)})`),'update page ready');
   const invoke=(cmd,args={})=>manager.evaluate(`window.__TAURI__.core.invoke(${JSON.stringify(cmd)},${JSON.stringify(args)})`);
   const initial=await invoke('updates_read');assert.equal(initial.currentVersion,version);assert.equal(initial.installed,false);
   await assert.rejects(()=>invoke('updates_check'),/隔离实例/);

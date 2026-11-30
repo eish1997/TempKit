@@ -6,6 +6,8 @@ import { fileURLToPath } from 'node:url';
 
 const desktop = fileURLToPath(new URL('../', import.meta.url));
 const output = process.argv[2];
+// Online 1.0.6 changes the ink document title; immutable approved offline packages stay unchanged.
+const online = process.argv.includes('--online');
 if (!output || !path.isAbsolute(output)) throw new Error('An absolute package output directory is required');
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 const definitions = {
@@ -39,6 +41,10 @@ for (const [id, {entry, files, panel, actions, services, shortcut}] of Object.en
     for (const name of editorLicenses) paths.push(['license-' + name, path.join(licenses, name)]);
   }
   const assets = paths.map(([name, source]) => ({name, bytes: fs.readFileSync(source)}));
+  if(online && id==='ink'){
+    const document=assets.find(asset=>asset.name==='ink.html');
+    document.bytes=Buffer.from(document.bytes.toString('utf8').replace('<title>QuickGen ·','<title>TempKit ·'));
+  }
   if (id === 'ink') {
     const source = assets.find(asset => asset.name === 'ink-colors.js');
     const context = {window: {}};
@@ -50,7 +56,7 @@ for (const [id, {entry, files, panel, actions, services, shortcut}] of Object.en
     ];
     assets.push({name:'panel-options.json', bytes:Buffer.from(JSON.stringify(options))});
   }
-  const metadata = {id, version: id === 'ink' ? '1.0.5' : '1.0.4', hostApi: 1, entry, contributions: {panel, actions, services, shortcut}};
+  const metadata = {id, version: id === 'ink' ? (online?'1.0.6':'1.0.5') : '1.0.4', hostApi: 1, entry, contributions: {panel, actions, services, shortcut}};
   const bytes = Buffer.from(JSON.stringify({...metadata,
     files: assets.map(({name, bytes}) => ({name, data: bytes.toString('base64')})),
   }));

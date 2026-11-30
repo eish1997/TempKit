@@ -76,3 +76,31 @@
 - 公网无需认证下载`releases/latest/download/latest.json`确认version=0.1.0，目标是v0.1.0正式exe，重新下载5,326,942字节安装包的SHA仍为`17343C888FCAC0060875435298BABD56879EAB30920912F6AE8A2AAD14D89391`，独立sig与feed签名相等。证据`desktop/evidence/auto-update/public-0.1.0/verification.json`；公网字节再由官方updater.verify验证，结果记录`public-signature-0.1.0.log`。
 - 本机正式安装版0.1.0/7301F5D176A2，PID25784，旧包和547文件备份保持。此轮切换明确是未发布测试版重装，不当作自动升级成功。
 - 本次“改为0.1.0再发布”已完成。后续仍需在真实更高版本出现时验收后台下载→用户确认→保存→安装→自动重启、安装过程中失败恢复，以及物理操作；不为测试发布伪造版本或擅自再升版本号。
+
+
+## 名称整理检查点 2026-11-30（进行中）
+- 用户要求将旧显示名改为TempKit，已建插件仓库eish1997/TempKit-Tools。只读核对该仓库public/admin且当前空仓库；登记用于后续官方插件在线目录，不把本次名称修正扩大成在线插件库实现。
+- 使用0.1.1独立候选以区别已发布0.1.0，当前未授权替换线上Release，旧包保留。改应用/主窗/设置/托盘/画笔宿主标题、错误说明、导出副本文件名前缀和安装包产品名。旧数据identifier、凭据DPAPI entropy、收据加密绑定、旧包批准哈希、内部Rust包/exe标识不变。
+- 已批准画笔包的HTML历史标题不重写包内容；实际原生画笔窗标题由宿主统一TempKit。文档历史记录保留，当前入口与AGENTS说明新名及仓库。
+- NSIS兼容hook识别已发布QuickGen 0.1.0，复用旧安装目录，以TempKit写安装显示记录；只有核对快捷方式目标指向本程序才更名。新装默认TempKit目录。改名不卸载/迁移用户数据，不放宽未知旧版本/旧包校验。
+- 当前源码改动未提交/推送，design用户草稿保留。接下来构建、验签、隔离窗口和导出兼容回归，完整备份后正常升级重启并核对安装记录/快捷方式/数据。
+
+## 最新检查点 2026-11-30：TempKit 名称整理已交付本机
+- 已安装TempKit 0.1.1并正常重启，主窗口标题/应用列表名称为TempKit；旧日常PID25784正常退出0，新PID20400。沿用`C:/Users/ZYF/AppData/Local/QuickGen/quickgen-desktop.exe`以保持数据/启动兼容，内部路径不是遗漏的显示名。安装exe SHA256：`7EB99D65762BF8A0626A92003C607DC78F9122BC4B0A9221A12C7E0280967036`。
+- 最终独立物料：`desktop/dist/auto-update/tempkit-v0.1.1-delivery/TempKit_0.1.1_x64-setup.exe`，安装包SHA256 `26D2E3EDE1D2DD3556EF8A01B32CB904A5777A6D76869C3CE49852A22BE1B817`。同目录包含签名、未发布的latest.json及release-identity.json；构建exe SHA256 `82001E1DB4BEC3CC751D0E9DA8FAA944DFF81CD541DD42C9A09AF87256760A9C`，官方NSIS标记差异仍单独固定。`source-tempkit-brand-delivery.json`253项输入构建后核对一致，`build-tempkit-brand-delivery.log`成功。
+- 安装兼容检查补齐了旧注册表InstallLocation的成对引号处理，并在改变INSTDIR后同步OUTDIR（官方模板先设置复制目录再调用hook）。实际安装退出0，确认TempKit新登记存在、QuickGen旧登记移除、已有本程序快捷方式改名且目标正确。没有卸载数据/改变凭据或旧插件包哈希。
+- 备份`desktop/evidence/auto-update/rebranded-e16c1bd1c00c427e98b842ec5e36e352/`保留旧exe/卸载器/桌面快捷方式；其下`production-before-migration-f3c14490bffa4208a7860e779818e59c`完整备份548个文件。安装后全部原数据哈希不变，重启后config仍一致，只有一个日常实例。证据`installation-result.json`及`post-start-verification.json`。旧0.1.0发布包和前轮候选均保留；如需恢复，先正常退出并再次备份，用受控卸载保留数据后重装保留的0.1.0包，不运行/覆盖正在使用的exe。
+- 自动验证：`ui-tempkit.log`9项通过；`host-tempkit.log`库123项、宿主59项及contracts/decode集成通过，新增导出副本测试确认新旧前缀均受安全清理规则保护。全量含忽略测试的首次运行因未设置显式CLI夹具路径失败，原日志保留；补齐`QUICKGEN_COST_RULE_TEST_EXE`后`host-tempkit-cost-fixture.log`目标回归通过。未访问真实模型。
+- 最终安装包由官方更新器验签，篡改、截断、版本重标和错误签名拒绝：`signature-tempkit-delivery-v2.log`3项通过。保留首次参数分隔符错误的`signature-tempkit-delivery.log`和签名环境变量错误的`build-tempkit-brand-final.log`；两者是执行夹具错误，已纠正，不冒称原日志成功。
+- 实际已安装exe的隔离Windows窗口证据`native-1d18917924fd4dd69c9a318b45010ad5`：截图已复核显示TempKit 0.1.1，偏好保存/过期写拒绝/真实隔离写失败/注入退出IPC失败恢复/最后正常退出0通过；身份见同名.identity.json。physicalInputTest=false，不代表用户物理输入、画板拖放或完整线上自动升级验收。
+- 主仓库及插件仓库名称已登记到AGENTS与当前文档。插件仓库`https://github.com/eish1997/TempKit-Tools`已确认存在，在线目录/下载/更新属于后续范围，当前未实现。
+- 本次源码未提交推送，个人design改动保持；0.1.1未公开发布，线上0.1.0和标签未覆盖。下一步如用户要求发布，应先核对本候选与源码身份再发布独立0.1.1；完整公网下载→点击重启更新链、真实安装故障恢复和物理操作仍待验收。
+
+## 接续指针 2026-11-30：在线工具库交付到本机0.1.2
+后续用户已授权实现在线插件并公开插件仓库首批包，唯一执行记录在[工具插件计划末尾](tool-plugins-plan.md)。本机现为0.1.2/PID26896，安装exe SHA `68CE87CA4050CDD4A851ADA1658C531485AD5CCD3194960B0ADED539B3E97F83`；备份548个原数据文件后正常安装重启，配置不变。插件仓库catalog-1已公开，主程序仓库不提交推送/不发布0.1.2。前述0.1.1是保留的历史包；主程序真实官方自动更新端到端仍待验收，不能用插件更新或本次受控安装替代。
+
+## 2026-11-30：用户授权推送并发布0.1.2
+- 用户明确要求“推送并发布”，本次授权包含前序TempKit改名与在线工具库桌面源码提交、main推送、v0.1.2标签及正式Release；不提交design个人草稿。
+- 发布前复核远端main与本地HEAD均为1e2e34c，无v0.1.2标签或同名Release。254项源码输入与最终构建清单一致；沿用已验证的EE589EE329CA5安装包，不重新构建或改变本机已运行版本。
+- 独立发布物目录`desktop/dist/auto-update/v0.1.2-release`，包含正式安装包、sig、latest.json、SHA256SUMS.txt及release-identity.json。先上传草稿核对完整性再公开设为latest，之后无认证下载核对实际字节与签名。
+- 已通过的安装/插件下载/隔离窗口证据沿前序记录；本次公开Release不自动把完整主程序跨版本自动更新或物理操作改为通过。0.1.0旧Release、原程序和备份保留。

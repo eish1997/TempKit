@@ -448,3 +448,32 @@ A0—A3 的实现、自动/隔离原生验证与日常重启已完成；用户�
 250项源码清单一致，JS语法与主题/工具卸载回归通过。候选 desktop/dist/entry-spacing/e74db9dff3a2/QuickGen-Offline/QuickGen-Windows-candidate-e74db9dff3a2/QuickGen.exe；核心 ZIP SHA E50DF9F2807E8D518CBCFD101EEA3CB42948EC81015A6E56EE2926887551E68E，离线 ZIP SHA 2CBFBB02E160AA4D30289EF0A8612DC695D58D2E3B87E5BE4AFFE80D7FAE65FC。首轮失败反例和候选均保留。
 
 旧日常5167/PID47844正常退出0，旧程序及505个数据文件核验备份后，E74D/PID40712已重启且主窗显示，配置SHA一致；备份 desktop/evidence/tool-plugins/arke/daily-874d8dcccfd344ada5f9e794e19c2e84。完整记录 entry-spacing/delivery-result.json；保持现有工具包与独立Arke安装，不提交推送。下一步仅用户确认尺寸/描边观感；本切片无其他未实现项，前序物理验收项不因此标为通过。
+
+
+### 2026-11-30 名称及插件发布仓库确认
+产品正式名称改为TempKit；主仓库eish1997/TempKit。用户已建立eish1997/TempKit-Tools，读取仓库元数据确认public且当前空仓库，后续作为官方插件在线目录和发布包来源。本次只登记仓库及完成主程序名称整理；在线浏览、下载、安装、更新尚未实现，不因仓库已建立而标记完成。既有.qgtool/Host API/签名与数据兼容标识保留。
+
+### 2026-11-30 在线工具库执行（O0—O4）
+用户要求实现在线插件，替代首期“不添加在线下载/更新”的范围限制。复用工具设置、安装目录、宿主权限和保存屏障；不建立第三方任意代码市场。首批便签/画笔，Arke 保持上游更新。
+- O0 done：核对既有实现/日常0.1.1/7EB99D65762B和TempKit-Tools仓库。已有改名源码及design草稿保留；无在途构建。
+- O1 done：版本化签名在线目录，校验来源/包哈希/权限/Host API；缓存、离线恢复、旧目录防回退、失败可重试。包与签名授权一同留存在版本目录，重启/导出不依赖联网。
+- O2 done：全部/已安装、检查更新、下载进度及安装/更新；启用中的工具先沿现有保存屏障停用，画笔清空仍须明确确认；更新失败保留旧包与原数据。离页/重复/迟到响应以宿主实际登记为准。
+- O3 done：经用户明确授权，TempKit-Tools首批发布物、签名目录与说明已公开，公网逐文件SHA核对通过。
+- O4 done（自动与隔离原生验证、本机交付；物理手感待确认）：最终构建/签名/源码身份一致，真实公网下载与更新闭环通过，正常保存备份后安装重启。
+
+#### O0—O3 已实现与公开发布，O4 最终复验中
+- 首批签名目录已获用户单独明确发布授权。Release：[catalog-1](https://github.com/eish1997/TempKit-Tools/releases/tag/catalog-1)，公开时间2026-11-30T06:56:35Z（北京时间14:56）。只发布工具仓库四个资产：catalog.json、便签1.0.4、画笔1.0.6、SHA256SUMS.txt；没有推送/发布主程序源码或安装包。gh发布结束恢复原活动账户，凭据未输出。
+- 目录SHA256 `54E569B33599D3E8A91B36B88D265ED2F513AB78A26206F9DF398932A804089B`；画笔包`87F0066F152235AAA2544C15CEC00BEF196890849993362F50E7A08EAD8C6150`（44,156字节），便签包`8A31CD9A6B397E42B31A093DB7A3B331E2B1A254C9644F2FC4C42DF005D385D6`（373,700字节）。公开下载三份字节哈希均匹配，证据`desktop/evidence/auto-update/online-public-verification/verification.json`；发布元数据在`desktop/dist/tool-catalog/catalog-1/published.json`。
+- 新版宿主0.1.2增加在线目录验证/缓存/下载进度，复用toolRegistry revision及tool_install安装、启停、卸载、窗口/权限机制。新批准版本将签名目录随包保存，离线重新加载和完整恢复副本不依赖在线缓存；主程序内置旧批准目录不重写。画笔1.0.6不在旧内置清单，实测走签名授权加载，标题改为TempKit；其余行为不变。
+- 界面支持全部/已安装/检查更新/下载安装，更新前先停用，保持画笔清空确认和便签保存屏障。新装确认完成才启用；离页/回执未知时重新读取，以宿主实际登记为准，不重复提交。Arke保留原有添加和自更新机制。
+- `online-ui-regression-v3.log`12项通过，含离页/迟到/丢失回执/读取失败/更新停用/重试。`online-host-final.log`62项串行通过，含真实签名包与安装器。原失败保留：Node沙箱spawn EPERM、旧测试选中了新加目录status、筛选测试等待不完整；另一次全量遗漏安装器夹具路径，以及旧Arke测试同时生成相同时间戳目录碰撞。已修正选择器/异步返回，提供夹具并串行复验，不删除断言或掩盖原日志。
+- 实际默认Windows候选517B49F92586：`native-894ddd5e474a4a9f9f92ea1d6e93cf54`检查实际工具页/签名目录/权限；公开下载闭环`native-b879f2e3c11c4402a17c1a6ba6f46fba`完成实际画笔1.0.5停用→从公网更新1.0.6→启用、便签公网全新安装和启用、迟到revision拒绝，正常退出0。全部physicalInputTest=false。最终复核补充损坏目录缓存可保留证据并重试修复，待最终构建复验后更新最终SHA，前述候选不冒称最终交付。
+- [在线工具使用及信任说明](online-tools.md)。下一步：最终缓存恢复测试/构建、最终包公网窗口复验，备份并正常更新本机0.1.1；主程序不自动公开发布。
+
+### 最终交付检查点：在线工具库已上线并重启至0.1.2
+- 最终安装包`desktop/dist/auto-update/online-v0.1.2-final/TempKit_0.1.2_x64-setup.exe`，SHA256 `EE589EE329CA54D0F485B42C6F9CFAE3D759D5EEB7D1FB6707DBE58EBC94B6A4`；同目录release-identity.json含全部源码/包/安装身份。构建exe SHA `DE3D5B8F2B5E350B11242F3319276BAF1BC04ECA2DC64A75E6B0B3741970A892`，实际安装exe SHA `68CE87CA4050CDD4A851ADA1658C531485AD5CCD3194960B0ADED539B3E97F83`（仅Tauri NSIS标记不同，完整SHA分别验证）。`source-online-tools-final.json`254项构建输入交付时一致；build-online-tools-final.log成功，git diff --check通过。
+- 公网目录与包再用于`online-public-signature.log`3项真实签名/缓存损坏恢复/离线加载/活动更新拒绝/写失败保留旧版/降级拒绝回归，全通过。最终安装器的官方更新器验签及篡改/版本绑定回归`online-installer-final-signature.log`3项通过。
+- 最终默认包在`desktop/evidence/auto-update/native-7428f6bf4f5442149fdb7327fb2213b7`通过实际Windows WebView亮暗截图（已复核）、真实公网目录和两包下载、损坏缓存保留后重新下载修复、旧画笔停用→1.0.6更新→重新启用、便签全新安装→启用、过期revision拒绝及离页返回状态。正常退出0；没有注入预览代码或假网络，physicalInputTest=false。前轮候选和失败证据保留。
+- 原0.1.1/PID20400正常保存退出0，备份旧exe/卸载器/快捷方式及548个数据文件，安装器退出0，原文件安装后逐个哈希一致。0.1.2/PID26896已启动并观察到TempKit主窗口；重启后config哈希一致，插件启用/顺序没有被安装器改变。备份`desktop/evidence/auto-update/online-tools-installed-385bb9b28a674328a12a116d86c59365/production-before-migration-401b34afcd8842d9b8f35d66d1decd15`，安装与重启证据位于其父目录。日常路径仍为`C:/Users/ZYF/AppData/Local/QuickGen/quickgen-desktop.exe`，内部兼容目录名不改。
+- 已完成范围：首批便签/画笔的官方在线浏览、下载、安装、更新及可靠状态恢复；Arke继续原机制。不包含任意第三方插件、后台静默启停/自动更新工具、新原生服务动态加载。物理鼠标手感仍待用户使用反馈；本轮未重复要求重测历史未受影响功能。主程序完整自动更新链仍沿自动更新计划列为待验，本次受控安装不冒称自动更新。
+- 插件Release已公开；主仓库源码（含前序改名）未提交推送，主程序0.1.2未公开Release，线上主程序0.1.0保持。用户design改动未动。后续可按用户指令提交/发布已核对主程序候选；新增工具发布需递增目录序号，原生能力超出当前服务时先升级宿主。

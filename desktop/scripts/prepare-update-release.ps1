@@ -32,14 +32,14 @@ New-Item -ItemType Directory -Path $output | Out-Null
 $name=Split-Path $binary -Leaf
 Copy-Item -LiteralPath $binary -Destination (Join-Path $output $name)
 Copy-Item -LiteralPath ($binary+'.sig') -Destination (Join-Path $output ($name+'.sig'))
-$notes='安装版首发；后台检查并下载签名更新，由用户点击后完成保存、备份和重启。沿用已有便签、画板和工具数据。'
+$notes='TempKit 安装版；后台检查并下载签名更新，由用户点击后完成保存、备份和重启。沿用已有便签、画板和工具数据。'
 $feed=[ordered]@{version=$version;notes=$notes;pub_date=[DateTime]::UtcNow.ToString('o');platforms=@{'windows-x86_64'=@{signature=$signature;url=('https://github.com/eish1997/TempKit/releases/download/v'+$version+'/'+[Uri]::EscapeDataString($name))}}}
 $feed|ConvertTo-Json -Depth 5|Set-Content -LiteralPath (Join-Path $output 'latest.json') -Encoding utf8NoBOM
 $hash=(Get-FileHash -LiteralPath $binary).Hash
 [ordered]@{version=$version;installer=$name;sha256=$hash;buildExecutableSHA256=(Get-FileHash -LiteralPath $executable).Hash;installedExecutableSHA256=$installedHash;bundleMarker='UNK -> NSS';sourceHashes=$manifest;publicKey=$config.plugins.updater.pubkey;published=$false}|ConvertTo-Json -Depth 6|Set-Content -LiteralPath (Join-Path $output 'release-identity.json') -Encoding utf8NoBOM
 "$hash  $name"|Set-Content -LiteralPath (Join-Path $output 'SHA256SUMS.txt') -Encoding ascii
 @"
-# QuickGen $version
+# TempKit $version
 
 $notes
 

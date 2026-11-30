@@ -27,7 +27,7 @@ window.quickgenImageStorage={async mount(content,invoke,fail,options={}){
  get('confirm').hidden=true;
  get('confirm-cancel').onclick=()=>{if(alive){dismissConfirm();get('drag-clean').focus();}};
  get('confirm-accept').onclick=()=>{if(!alive||busy||!pendingAction)return;const action=pendingAction;dismissConfirm();return runDrag(action);};
- get('drag-clean').onclick=()=>confirmDrag('drag-clean','请确认目标软件已完成复制。清理 QuickGen 的拖出副本？画板原图及目标文件夹中的图片不会删除。');
+ get('drag-clean').onclick=()=>confirmDrag('drag-clean','请确认目标软件已完成复制。清理 TempKit 的拖出副本？画板原图及目标文件夹中的图片不会删除。');
  get('drag-archive').onclick=()=>confirmDrag('drag-archive','请确认目标软件已完成复制。将未占用的拖出文件先备份校验，再移出拖出区？恢复副本仍占磁盘空间，原图不会删除。');
  get('drag-open').onclick=()=>{if(alive)invoke('board_drag_exports_open').catch(error=>{if(alive)fail(error)});};
  get('open').onclick=()=>{if(directory)invoke('board_recovery_open',{directory}).catch(error=>{if(alive)fail(error)});};

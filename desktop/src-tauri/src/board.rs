@@ -118,9 +118,11 @@ pub(crate) fn request_update_quit(app:&tauri::AppHandle)->Result<(),String>{
  send(app,json!({"type":"flush-and-quit"}));Ok(())
 }
 pub(crate) fn cancel_update_quit(app:&tauri::AppHandle){app.state::<State>().quit_requested.store(false,Ordering::SeqCst);}
+pub(crate) fn is_quitting(app:&tauri::AppHandle)->bool{app.state::<State>().quit_requested.load(Ordering::SeqCst)}
 #[tauri::command]
 async fn board_quit_saved(window:tauri::WebviewWindow)->Result<(),String>{
  if window.label()!="main"||!window.state::<State>().quit_requested.load(Ordering::Relaxed){return Err("No pending main-board exit".into())}
+ crate::online_tools::ensure_idle()?;
  crate::resource_commands::image_shutdown(window.clone()).await?;
  window.state::<State>().quit_requested.store(false,Ordering::Relaxed);
  if crate::updates::requested(window.app_handle()){
@@ -208,7 +210,7 @@ async fn open_manager(app:tauri::AppHandle,mode:String,preset_id:Option<String>)
  let suffix=if mode=="binding"{let id=preset_id.as_deref().filter(|id|!id.is_empty()&&id.len()<=256).ok_or("preset ID required")?;format!("&presetId={}",url::form_urlencoded::byte_serialize(id.as_bytes()).collect::<String>())}else{String::new()};
  *app.state::<State>().manager_height.lock().map_err(|e|e.to_string())?=if mode=="add"{312.}else if mode=="library"{344.}else{440.};
  if let Some(w)=app.get_webview_window("manager"){w.hide().map_err(|e|e.to_string())?;let url=w.url().map_err(|e|e.to_string())?.join(&format!("manager.html?mode={mode}{suffix}")).map_err(|e|e.to_string())?;w.navigate(url).map_err(|e|e.to_string())?;}
- else{let builder=tauri::WebviewWindowBuilder::new(&app,"manager",tauri::WebviewUrl::App(format!("manager.html?mode={mode}{suffix}").into())).title("QuickGen · 能力管理");let builder=if let Some(root)=crate::runtime_paths::isolated(){builder.data_directory(root.join("webview"))}else{builder};builder.inner_size(308.,344.).decorations(false).transparent(true).shadow(false).resizable(false).always_on_top(true).skip_taskbar(true).visible(false).build().map_err(|e|e.to_string())?;}
+ else{let builder=tauri::WebviewWindowBuilder::new(&app,"manager",tauri::WebviewUrl::App(format!("manager.html?mode={mode}{suffix}").into())).title("TempKit · 能力管理");let builder=if let Some(root)=crate::runtime_paths::isolated(){builder.data_directory(root.join("webview"))}else{builder};builder.inner_size(308.,344.).decorations(false).transparent(true).shadow(false).resizable(false).always_on_top(true).skip_taskbar(true).visible(false).build().map_err(|e|e.to_string())?;}
  position_manager(&app)
 }
 fn display(app:&tauri::AppHandle)->Result<(),String>{let monitor=app.primary_monitor().map_err(|e|e.to_string())?.or_else(||app.available_monitors().ok()?.into_iter().next()).ok_or("No monitor")?;let area=monitor.work_area();let key=format!("{:?}|{}",area,monitor.scale_factor());let state=app.state::<State>();let mut old=state.display.lock().map_err(|e|e.to_string())?;if *old!=key{let w=app.get_webview_window("main").ok_or("No main")?;w.set_position(area.position).map_err(|e|e.to_string())?;w.set_size(area.size).map_err(|e|e.to_string())?;*state.cursor_space.lock().map_err(|e|e.to_string())?=(area.position.x,area.position.y,monitor.scale_factor());state.view.lock().map_err(|e|e.to_string())?.rects.clear();position_manager(app)?;send(app,json!({"type":"display"}));*old=key;}Ok(())}
@@ -221,10 +223,10 @@ fn show_from_tray(app:&tauri::AppHandle){
 fn setup_tray(app:&tauri::App)->tauri::Result<()>{
  use tauri::{menu::{Menu,MenuItem},tray::{TrayIconBuilder,TrayIconEvent,MouseButton,MouseButtonState}};
  let show=MenuItem::with_id(app,"show-panel","打开面板",true,None::<&str>)?;
- let quit=MenuItem::with_id(app,"quit","退出 QuickGen",true,None::<&str>)?;
+ let quit=MenuItem::with_id(app,"quit","退出 TempKit",true,None::<&str>)?;
  let recovery=MenuItem::with_id(app,"recovery-export","保存恢复副本",true,None::<&str>)?;
  let menu=Menu::with_items(app,&[&show,&recovery,&quit])?;
- let mut builder=TrayIconBuilder::with_id("quickgen").tooltip("QuickGen").menu(&menu).show_menu_on_left_click(false);
+ let mut builder=TrayIconBuilder::with_id("quickgen").tooltip("TempKit").menu(&menu).show_menu_on_left_click(false);
  if let Some(icon)=app.default_window_icon(){builder=builder.icon(icon.clone());}
  builder.on_menu_event(|app,event|match event.id.as_ref(){"show-panel"=>show_from_tray(app),"recovery-export"=>send(app,json!({"type":"recovery-export"})),"quit"=>request_quit(app),_=>{}})
  .on_tray_icon_event(|tray,event|{if matches!(event,TrayIconEvent::Click{button:MouseButton::Left,button_state:MouseButtonState::Up,..}){show_from_tray(tray.app_handle());}}).build(app)?;
@@ -235,7 +237,7 @@ pub fn run(){let context=tauri::tauri_build_context!();let stop=Arc::new(AtomicB
  for id in [crate::tool_registry::ToolId::Ink,crate::tool_registry::ToolId::Notes]{
   app.state::<crate::tool_windows::Runtime>().restore(app.handle(),id)?;
  }
- let builder=tauri::WebviewWindowBuilder::new(app,"main",tauri::WebviewUrl::App(if diagnostic_mode()=="static-webview"{"diagnostic-static.html"}else{"board.html"}.into())).title("QuickGen");let builder=if let Some(root)=crate::runtime_paths::isolated(){builder.data_directory(root.join("webview"))}else{builder};builder.transparent(true).decorations(false).shadow(false).resizable(false).always_on_top(true).skip_taskbar(true).visible(false).build()?;
+ let builder=tauri::WebviewWindowBuilder::new(app,"main",tauri::WebviewUrl::App(if diagnostic_mode()=="static-webview"{"diagnostic-static.html"}else{"board.html"}.into())).title("TempKit");let builder=if let Some(root)=crate::runtime_paths::isolated(){builder.data_directory(root.join("webview"))}else{builder};builder.transparent(true).decorations(false).shadow(false).resizable(false).always_on_top(true).skip_taskbar(true).visible(false).build()?;
  quickgen_desktop::overlay_window::install(app.get_webview_window("main").ok_or("No main")?.hwnd()?)?;
  setup_tray(app)?;
  crate::updates::start(app.handle());
@@ -261,6 +263,8 @@ pub fn run(){let context=tauri::tauri_build_context!();let stop=Arc::new(AtomicB
  }).on_window_event(|window,event|{if (window.label().starts_with("qgtool-") || window.label().starts_with("ink-qgtool-")) && matches!(event,tauri::WindowEvent::Destroyed){let _=window.state::<crate::tool_windows::Runtime>().revoke(window.label());}if window.label().starts_with("ink-"){if let tauri::WindowEvent::CloseRequested{api,..}=event{api.prevent_close();crate::ink_windows::emergency_stop(window.app_handle());return;}if matches!(event,tauri::WindowEvent::Destroyed){crate::ink_windows::forget_window(window.app_handle(),window.label());}}if !window.label().starts_with("ink-")&&matches!(event,tauri::WindowEvent::Moved(_)|tauri::WindowEvent::Resized(_)|tauri::WindowEvent::ScaleFactorChanged{..}|tauri::WindowEvent::Focused(_)){if let Err(error)=refresh_window_regions(window.app_handle()){crate::ink_windows::emergency_stop(window.app_handle());send(window.app_handle(),json!({"type":"error","message":error}));}}if matches!(event,tauri::WindowEvent::Focused(false)){send(window.app_handle(),json!({"type":"group-blur"}));}if window.label()!="main"{return}if let tauri::WindowEvent::CloseRequested{api,..}=event{api.prevent_close();request_quit(window.app_handle());return}if let tauri::WindowEvent::DragDrop(event)=event{let payload=match event{tauri::DragDropEvent::Enter{paths,position}=>json!({"type":"enter","paths":paths,"position":position}),tauri::DragDropEvent::Over{position}=>json!({"type":"over","position":position}),tauri::DragDropEvent::Drop{paths,position}=>json!({"type":"drop","paths":paths,"position":position}),tauri::DragDropEvent::Leave=>json!({"type":"leave"}),_=>return};send(window.app_handle(),payload);}})
  .invoke_handler(crate::tool_windows::restricted(tauri::generate_handler![crate::tool_windows::tools_panel_styles,
   crate::tool_install::tools_uninstall,
+  crate::online_tools::tools_refresh_catalog,
+  crate::online_tools::tools_download_install,
   crate::tool_registry::tools_order,
   crate::external_tools::tools_add_arke,
   crate::external_tools::tools_launch_arke,
@@ -370,7 +374,7 @@ pub fn run(){let context=tauri::tauri_build_context!();let stop=Arc::new(AtomicB
   #[cfg(feature="desktop-diagnostics")] board_capacity_progress,
   #[cfg(feature="desktop-diagnostics")] board_smoke_finish,
   #[cfg(feature="desktop-diagnostics")] board_probe])).build(context);
- let app=match built{Ok(a)=>a,Err(e)=>{stop.store(true,Ordering::Relaxed);unsafe{let _=MessageBoxW(None,&windows::core::HSTRING::from(format!("画板未启动：{e}")),windows::core::w!("QuickGen"),MB_OK|MB_ICONERROR);}return}};
+ let app=match built{Ok(a)=>a,Err(e)=>{stop.store(true,Ordering::Relaxed);unsafe{let _=MessageBoxW(None,&windows::core::HSTRING::from(format!("画板未启动：{e}")),windows::core::w!("TempKit"),MB_OK|MB_ICONERROR);}return}};
  app.run(move|_,event|{if matches!(event,tauri::RunEvent::Exit){stop.store(true,Ordering::Relaxed)}});
 }
 

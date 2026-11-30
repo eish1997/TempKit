@@ -5,6 +5,7 @@ mod updates;
 mod tool_registry;
 mod external_tools;
 mod official_tools;
+mod online_tools;
 mod tool_install;
 mod tool_windows;
 mod note_windows;
