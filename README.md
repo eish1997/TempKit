@@ -2,7 +2,9 @@
 
 > 产品现名 **TempKit**，主仓库 `eish1997/TempKit`，工具仓库 `eish1997/TempKit-Tools`。历史文档、内部协议与数据路径中的 QuickGen 标识保留兼容。
 
-QuickGen 桌面临时收纳盒项目：快速收纳图片、使用预设处理、管理便签并取出结果。Windows 宿主使用 Rust / Tauri，界面使用 HTML、CSS 和 JavaScript。
+TempKit 桌面临时收纳盒项目：快速收纳图片、使用预设处理、管理便签并取出结果。Windows 宿主使用 Rust / Tauri，界面使用 HTML、CSS 和 JavaScript。
+
+[下载 TempKit 0.1.2（Windows x64）](https://github.com/eish1997/TempKit/releases/tag/v0.1.2)。安装后在「设置 → 工具」在线添加便签与画笔；[官方工具库](https://github.com/eish1997/TempKit-Tools/releases/tag/catalog-1)独立发布。
 
 ## 开发入口
 

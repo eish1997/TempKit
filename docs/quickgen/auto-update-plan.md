@@ -104,3 +104,10 @@
 - 发布前复核远端main与本地HEAD均为1e2e34c，无v0.1.2标签或同名Release。254项源码输入与最终构建清单一致；沿用已验证的EE589EE329CA5安装包，不重新构建或改变本机已运行版本。
 - 独立发布物目录`desktop/dist/auto-update/v0.1.2-release`，包含正式安装包、sig、latest.json、SHA256SUMS.txt及release-identity.json。先上传草稿核对完整性再公开设为latest，之后无认证下载核对实际字节与签名。
 - 已通过的安装/插件下载/隔离窗口证据沿前序记录；本次公开Release不自动把完整主程序跨版本自动更新或物理操作改为通过。0.1.0旧Release、原程序和备份保留。
+
+### 0.1.2 已推送并公开发布（2026-11-30）
+- 产品源码提交`d431ae2a1b5159524d0d0513fa718c76c7a48e3d`，48个产品/测试/文档文件；main与注释标签v0.1.2已原子推送。仅design个人草稿和预览图保留未提交。发布资产的sourceCommit固定此提交，后续发布记录提交不改变标签或安装包。
+- 正式Release：https://github.com/eish1997/TempKit/releases/tag/v0.1.2 ，publishedAt=2026-11-30T07:15:54Z（北京时间15:15），isDraft=false，已设为latest。先上传5项草稿资产并逐个核对GitHub服务器digest与大小，再公开。发布结束恢复原GitHub活动账户。
+- 无认证下载最新latest.json、安装包、sig、SHA256SUMS.txt、release-identity.json，5项均与本地正式物料完全相等；latest.version=0.1.2，地址指向正式TempKit安装包，feed签名与独立sig相同。证据`desktop/evidence/auto-update/public-0.1.2/verification.json`及`desktop/dist/auto-update/v0.1.2-release/published.json`。
+- 安装包5,369,307字节（约5.12MiB），SHA256 `EE589EE329CA54D0F485B42C6F9CFAE3D759D5EEB7D1FB6707DBE58EBC94B6A4`。公网包再次通过官方updater.verify实际签名、篡改/截断/版本重标拒绝测试，日志`public-signature-0.1.2.log`退出0。
+- 本机已经运行相同0.1.2安装身份68CE87CA4050，无需为了发布重复安装或重启。旧0.1.0Release、0.1.1包及本机备份均保留。完整主程序跨版本自动升级链/安装过程中故障恢复/物理操作仍待验收；公开发布与公网验签不替代这些验收。

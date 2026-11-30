@@ -2,6 +2,8 @@
 
 > 产品现名 **TempKit**，主仓库 `eish1997/TempKit`，工具仓库 `eish1997/TempKit-Tools`。历史文档、内部协议与数据路径中的 QuickGen 标识保留兼容。
 
+> 当前正式版为[TempKit 0.1.2](https://github.com/eish1997/TempKit/releases/tag/v0.1.2)，包含官方在线工具库。源码标签固定v0.1.2，完整发布身份与验证见[自动更新计划](../docs/quickgen/auto-update-plan.md)及[插件计划](../docs/quickgen/tool-plugins-plan.md)。以下日常运行记录均为历史。
+
 > 2026-11-24 最新日常版已更新并启动：ACB65A1A1B89，统一禁用网页默认右键菜单，保留自定义右键。自动验证通过，实际桌面效果待观察；旧版备份及完整SHA见设置整理计划末尾。
 
 > 2026-11-24 日常文件已按用户授权替换为草稿保护返修版7B2FFDEFAA9D（desktop/src-tauri/target/release/quickgen-desktop.exe）。未启动日常实例；添加连接错误未定位及部分原生待验收继续保留。旧版备份和回退见设置整理计划末尾；下方早期交付摘要属于历史。
