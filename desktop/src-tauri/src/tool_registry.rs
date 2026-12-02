@@ -113,7 +113,7 @@ pub(crate) fn change_record(
         }
         Change::Install(version,hash) => {
             if item.installed_version.as_deref() == Some(version) && item.installed_sha256.as_deref()==Some(hash) { return Ok(item); }
-            if item.enabled && item.installed_version.as_deref()!=Some(version) { return Err("请先停用工具再更新".into()); }
+            if item.enabled { return Err("请先停用工具再更新".into()); }
             item.installed_sha256=Some(hash.into());
             item.installed_version = Some(version.into());
             ("installedVersion", json!(version))

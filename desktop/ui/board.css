@@ -120,3 +120,12 @@ body.desktop-mode .board-image figure,body.desktop-mode .board-image.selected fi
 /* Images already fit their original aspect ratio. A fractional transformed
    overflow clip can leave stale bottom-edge pixels during upward dragging. */
 body .board-image figure{overflow:visible}
+
+/* Selected edges stay visible without changing image bounds or clipping paint. */
+body .board-image.selected figure,body .board-image:focus-visible figure,body.desktop-mode .board-image.selected figure,body.desktop-mode .board-image:focus-visible figure{outline:var(--selection-width,2px) solid #38bdf8;outline-offset:0}
+
+#board-minimap{position:fixed;right:18px;bottom:18px;width:180px;height:120px;z-index:52;border:1px solid var(--border);border-radius:var(--radius);background:var(--surface);box-shadow:var(--shadow);touch-action:none;cursor:crosshair}
+#board-minimap.dragging{cursor:grabbing}#board-minimap:focus-visible{outline:2px solid #38bdf8;outline-offset:2px}
+body.notes-overview-mode #board-minimap{display:none}
+@media(max-width:700px){#board-minimap{width:132px;height:88px;right:10px;bottom:62px}}
+

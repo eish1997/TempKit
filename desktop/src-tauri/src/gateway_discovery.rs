@@ -24,7 +24,8 @@ pub struct DeliveryFailure{pub message:String,pub acceptance_unknown:bool}
 pub fn submit_edit(profile:&GatewayProfile,secret:Secret,body:&crate::image_protocol::EditBody)->Result<crate::image_protocol::ImageOutput,DeliveryFailure>{
  let mut sent=false;
  let bytes=exchange(profile,secret,Some(body),&mut sent).map_err(|message|DeliveryFailure{message,acceptance_unknown:sent})?;
- crate::image_protocol::parse_output(&bytes).map_err(|message|DeliveryFailure{message,acceptance_unknown:true})
+ let result=match body.protocol{crate::image_protocol::ImageProtocol::GeminiImageChat=>crate::image_protocol::parse_chat_image(&bytes),_=>crate::image_protocol::parse_output(&bytes)};
+ result.map_err(|message|DeliveryFailure{message,acceptance_unknown:true})
 }
 // The selected upstream documents this exact output origin. Do not infer trust
 // from an arbitrary response URL, a hostname suffix, or the gateway credential.
@@ -32,7 +33,17 @@ pub(crate) fn image_download_url(remote:&str)->Result<url::Url,String>{
  let url=url::Url::parse(remote).map_err(|_|"invalid image download address")?;
  if remote.len()>8192||url.scheme()!="https"||url.host_str()!=Some("file.302.ai")||url.port_or_known_default()!=Some(443)||!url.username().is_empty()||url.password().is_some()||url.fragment().is_some(){return Err("图片地址来源尚未核验；不会自动重新生成".into())}Ok(url)
 }
-pub(crate) fn download_image(remote:&str)->Result<Vec<u8>,String>{download_image_url(&image_download_url(remote)?)}
+pub(crate) fn download_image(remote:&str)->Result<Vec<u8>,String>{
+ let original=image_download_url(remote)?;
+ // 302 publishes these unsigned image objects on both of its file domains.
+ // Signed links and other paths must retain their original origin.
+ if original.query().is_none() && original.path().starts_with("/gpt/imgs/") {
+  let mut domestic=original.clone();
+  domestic.set_host(Some("file.302ai.cn")).map_err(|_|"invalid domestic file origin")?;
+  if let Ok(bytes)=download_image_url(&domestic){return Ok(bytes)}
+ }
+ download_image_url(&original)
+}
 #[cfg(any(test,feature="desktop-diagnostics"))]
 pub(crate) fn download_fixture(address:&str)->Result<Vec<u8>,String>{
  let url=url::Url::parse(address).map_err(|_|"invalid test URL")?;
@@ -71,7 +82,10 @@ fn download_image_url(url:&url::Url)->Result<Vec<u8>,String>{
 fn exchange(profile:&GatewayProfile,secret:Secret,edit:Option<&crate::image_protocol::EditBody>,sent:&mut bool)->Result<Vec<u8>,String>{
  profile.validate()?;
  if let Some(body)=edit{
-  if body.bytes.is_empty()||body.bytes.len()>crate::resources::MAX_BYTES as usize+65536||body.content_type.len()>256||body.content_type.contains(['\r','\n'])||!body.content_type.starts_with("multipart/form-data; boundary="){return Err("invalid edit request body".into())}
+  let json=body.content_type=="application/json";
+  let max_image=crate::resources::MAX_BYTES as usize;
+  let limit=if json{max_image.div_ceil(3)*4+256*1024}else{max_image+65536};
+  if body.bytes.is_empty()||body.bytes.len()>limit||body.content_type.len()>256||body.content_type.contains(['\r','\n'])||(!json&&!body.content_type.starts_with("multipart/form-data; boundary=")){return Err("invalid edit request body".into())}
  }
  if secret.bytes().is_empty()||secret.bytes().len()>4096||!secret.bytes().iter().all(|b|b.is_ascii_graphic()){return Err("invalid credential".into())}
  let url=url::Url::parse(&profile.base_url).map_err(|_|"invalid gateway address")?;
@@ -84,7 +98,9 @@ fn exchange(profile:&GatewayProfile,secret:Secret,edit:Option<&crate::image_prot
   WinHttpSetTimeouts(session.0,5000,5000,5000,if edit.is_some(){90000}else{5000}).map_err(|_|"network timeout configuration failed")?;
   let connection=Handle::new(WinHttpConnect(session.0,PCWSTR(host.as_ptr()),url.port_or_known_default().ok_or("missing gateway port")?,0))?;
   let flags=if url.scheme()=="https"{WINHTTP_FLAG_SECURE}else{WINHTTP_OPEN_REQUEST_FLAGS(0)};
-  let request=Handle::new(WinHttpOpenRequest(connection.0,if edit.is_some(){w!("POST")}else{w!("GET")},if edit.is_some(){w!("/v1/images/edits")}else{w!("/v1/models")},PCWSTR::null(),PCWSTR::null(),std::ptr::null(),flags))?;
+  use crate::image_protocol::ImageProtocol;
+  let target=match edit.map(|b|b.protocol){None=>w!("/v1/models"),Some(ImageProtocol::SeedreamSingle)=>w!("/v1/images/generations"),Some(ImageProtocol::GeminiImageChat)=>w!("/v1/chat/completions"),Some(ImageProtocol::OpenaiEdit)=>w!("/v1/images/edits")};
+  let request=Handle::new(WinHttpOpenRequest(connection.0,if edit.is_some(){w!("POST")}else{w!("GET")},target,PCWSTR::null(),PCWSTR::null(),std::ptr::null(),flags))?;
   // No cross-origin bearer forwarding, cookies, or implicit Windows credentials.
   let disabled=(WINHTTP_DISABLE_REDIRECTS|WINHTTP_DISABLE_COOKIES|WINHTTP_DISABLE_AUTHENTICATION).to_le_bytes();
   WinHttpSetOption(Some(request.0),WINHTTP_OPTION_DISABLE_FEATURE,Some(&disabled)).map_err(|_|"network isolation configuration failed")?;
@@ -184,7 +200,7 @@ fn exchange(profile:&GatewayProfile,secret:Secret,edit:Option<&crate::image_prot
  }
  #[test]fn invalid_configuration_fails_before_dispatch(){
   let profile=GatewayProfile{schema_version:1,profile_id:"p".into(),connection_id:"c".into(),account_id:"a".into(),base_url:"http://not-loopback.example".into()};
-  let body=crate::image_protocol::EditBody{content_type:"multipart/form-data; boundary=fixture".into(),bytes:vec![1]};
+  let body=crate::image_protocol::EditBody{protocol:crate::image_protocol::ImageProtocol::OpenaiEdit,content_type:"multipart/form-data; boundary=fixture".into(),bytes:vec![1]};
   let failure=submit_edit(&profile,Secret::from_bytes(b"fake-token".to_vec()),&body).err().unwrap();assert!(!failure.acceptance_unknown);
  }
 }

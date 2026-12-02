@@ -210,7 +210,7 @@ mod tests {
     #[test]
     fn official_tool_catalog_has_only_safe_flat_file_names() {
         let catalog: Vec<Approved> = serde_json::from_str(CATALOG).unwrap();
-        assert_eq!(catalog.len(), 3);
+        assert_eq!(catalog.len(), 6);
         for package in catalog {
             assert!(package.files.contains_key(&package.entry));
             assert!(package.files.keys().all(|name| safe_name(name)));

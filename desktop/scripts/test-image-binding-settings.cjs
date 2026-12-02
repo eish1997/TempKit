@@ -3,7 +3,7 @@ const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/st
  const select=()=>({value:'',options:[],append(option){this.options.push(option);if(!this.value)this.value=option.value;}});
  const elements={preset:select(),connection:select(),model:{value:'fixture-model'},size:{value:'1024x1024'},quality:{value:''},format:{value:'b64_json'}};
  const button={disabled:false},status={},back={},remove={},form={elements,querySelector:()=>button};
- const extra={};const content={set innerHTML(value){assert(value.includes('费用核验'));},querySelector:key=>key==='form'?form:key==='#binding-status'?status:key==='#binding-remove'?remove:key==='#binding-back'?back:(extra[key]||={})};
+ const extra={};const content={set innerHTML(value){assert(!value.includes('费用核验'));},querySelector:key=>key==='form'?form:key==='#binding-status'?status:key==='#binding-remove'?remove:key==='#binding-back'?back:(extra[key]||={})};
  const context={window:{},document:{createElement:()=>({})}},calls=[],errors=[];
  vm.runInNewContext(fs.readFileSync('desktop/ui/image-binding-settings.js','utf8'),context);
  const invoke=async(name,args)=>{calls.push({name,args});if(name==='load_config')return {abilities:[{id:'clay',name:'保留原指令'}]};if(name==='gateway_connections')return [{id:'revoked',status:'revoked'},{id:'ready',status:'ready'}];if(name==='gateway_bind_preset')return {capability:{reference:{connection_id:'ready',capability_id:'image-edit',revision:'v1'}}};if(name==='gateway_unbind_preset')return null;throw Error(name);};

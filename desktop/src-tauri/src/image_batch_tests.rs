@@ -52,7 +52,7 @@ fn rejected_batch_item_does_not_block_success_or_run_cancelled_item(){
  assert_eq!(host.place_task_output(3,&successful.id,1,&successful.outputs[0].resource_id,1.,2.).unwrap(),removed);
  assert_eq!(host.store.connection.query_row("SELECT count(*) FROM result_placements",[],|r|r.get::<_,i64>(0)).unwrap(),1);
  let rejected=current.iter().find(|t|t.state==TaskState::Interrupted).unwrap();assert!(rejected.failure.as_ref().unwrap().outcome_unknown);assert!(rejected.outputs.is_empty());assert!(current.iter().find(|t|t.id==cancelled.id).unwrap().outputs.is_empty());
- assert_eq!(host.image_budget_status().unwrap().reserved_micros,2);assert_eq!(host.read(&input.resource.id).unwrap().1,bytes);
+ assert_eq!(host.image_budget_status().unwrap().reserved_micros,0);assert_eq!(host.read(&input.resource.id).unwrap().1,bytes);
  let counts:Vec<i64>=host.store.connection.prepare("SELECT execution_count FROM attempts ORDER BY execution_count").unwrap().query_map([],|r|r.get(0)).unwrap().collect::<Result<_,_>>().unwrap();assert_eq!(counts,vec![0,1,1]);
- drop(host);let host=ResourceService::open(&root).unwrap();assert_eq!(host.task_snapshot().unwrap(),current);assert_eq!(host.image_budget_status().unwrap().reserved_micros,2);assert_eq!(host.read(&input.resource.id).unwrap().1,bytes);
+ drop(host);let host=ResourceService::open(&root).unwrap();assert_eq!(host.task_snapshot().unwrap(),current);assert_eq!(host.image_budget_status().unwrap().reserved_micros,0);assert_eq!(host.read(&input.resource.id).unwrap().1,bytes);
 }

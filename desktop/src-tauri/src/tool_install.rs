@@ -96,6 +96,46 @@ fn install(root: &Path, bytes: &[u8], expected: u64) -> Result<ToolRecord, Strin
     install_authorized(root,bytes,expected,None)
 }
 
+// Local development switches build identities, never release versions. The normal
+// installer and signed online catalog deliberately do not call this entry point.
+fn replace_local_build(root:&Path,bytes:&[u8],expected:u64,expected_sha256:&str)->Result<ToolRecord,String>{
+    let verified=official_tools::verify(bytes)?; // Pinned by this host, not arbitrary local code.
+    let info=&verified.info;
+    let _guard=INSTALL.lock().map_err(|e|e.to_string())?;
+    let current=crate::storage::tool_record_dir(root,info.id)?;
+    if current.revision!=expected||current.installed_sha256.as_deref()!=Some(expected_sha256){return Err("本机工具构建已改变，请重新读取".into())}
+    if current.removal_pending||current.enabled{return Err("请先完成保存并停用工具，再替换本机构建".into())}
+    if current.installed_version.as_deref()!=Some(info.version.as_str()){return Err("本机构建替换不能改变版本号，请使用正式升级".into())}
+    let previous=installed(root,info.id,&current)?;
+    if previous.info.sha256!=expected_sha256{return Err("原构建校验失败".into())}
+    if info.sha256==expected_sha256{return Ok(current)}
+    // Preserve the verified old package and its exact registry record before
+    // staging or changing the active pointer. A failed backup aborts activation.
+    let backups=root.join("tool-build-backups");managed_directory(&backups,true)?;
+    let backups=backups.join(info.id.key());managed_directory(&backups,true)?;
+    let backup=backups.join(format!("{}-{}-{expected}.json",expected_sha256,info.sha256));
+    let record=serde_json::to_vec_pretty(&serde_json::json!({"format":1,"before":current,"nextSha256":info.sha256})).map_err(|e|e.to_string())?;
+    match fs::OpenOptions::new().write(true).create_new(true).open(&backup){
+        Ok(mut file)=>file.write_all(&record).and_then(|_|file.sync_all()).map_err(|e|e.to_string())?,
+        Err(e) if e.kind()==std::io::ErrorKind::AlreadyExists=>{let meta=fs::symlink_metadata(&backup).map_err(|e|e.to_string())?;if !meta.is_file()||meta.file_attributes()&0x400!=0||meta.len()!=record.len() as u64||fs::read(&backup).map_err(|e|e.to_string())?!=record{return Err("已有构建备份不匹配，请保留现场检查".into())}},
+        Err(e)=>return Err(e.to_string()),
+    }
+    stage(root,bytes,info)?;
+    crate::storage::update_tool_dir(root,info.id,expected,Change::Install(&info.version,&info.sha256))
+}
+
+fn local_build_access(label:&str,enabled:bool)->Result<(),String>{
+    if label!="manager"||!enabled{return Err("本机构建替换仅供显式开发交付会话使用".into())}Ok(())
+}
+
+#[tauri::command]
+pub async fn tools_replace_local_build(window:tauri::WebviewWindow,bytes:Vec<u8>,expected_revision:u64,expected_sha256:String)->Result<ToolRecord,String>{
+    local_build_access(window.label(),crate::runtime_paths::isolated().is_some()||std::env::args().any(|a|a=="--local-tool-builds"))?;
+    let app=window.app_handle().clone();let root=crate::runtime_paths::data(&app)?;
+    let result=tauri::async_runtime::spawn_blocking(move||replace_local_build(&root,&bytes,expected_revision,&expected_sha256)).await.map_err(|e|e.to_string())?;
+    app.emit("config-changed","toolRegistry").map_err(|e|e.to_string())?;result
+}
+
 pub(crate) fn install_authorized(root: &Path, bytes: &[u8], expected: u64, authorization:Option<&[u8]>) -> Result<ToolRecord, String> {
     let verified = official_tools::verify_authorized(bytes,authorization)?;
     let info = &verified.info;
@@ -252,6 +292,39 @@ pub async fn tools_set_enabled(window: tauri::WebviewWindow, id: ToolId, enabled
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn local_build_replacement_keeps_release_rules_backup_cas_and_rollback(){
+        let nonce=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let root=std::env::temp_dir().join(format!("tempkit-local-build-{}-{nonce}",std::process::id()));
+        let source=Path::new(env!("CARGO_MANIFEST_DIR")).join("..");let packages=root.join("packages");
+        assert!(std::process::Command::new("node").arg(source.join("scripts/build-official-tools.mjs")).arg(&packages).status().unwrap().success());
+        let filename=fs::read_dir(packages).unwrap().map(|e|e.unwrap().path()).find(|p|p.file_name().unwrap().to_str().unwrap().starts_with("ink-")).unwrap();
+        let bytes=fs::read(filename).unwrap();let new=official_tools::verify(&bytes).unwrap().info;
+        // Immutable deployed fixture: subsequent source edits must not rewrite the old build.
+        let old_bytes=include_bytes!("../tests/fixtures/ink-local-build-1.0.7.qgtool").to_vec();
+        let old=official_tools::verify(&old_bytes).unwrap().info;assert_ne!(old.sha256,new.sha256);assert_eq!(old.version,new.version);
+        let data=root.join("data");fs::create_dir(&data).unwrap();let saved=install(&data,&old_bytes,0).unwrap();
+        assert!(install(&data,&bytes,saved.revision).is_err());
+        assert!(replace_local_build(&data,&bytes,saved.revision,"stale").is_err());
+        assert!(replace_local_build(&data,&bytes,saved.revision+1,&old.sha256).is_err());
+        let active=crate::storage::update_tool_dir(&data,ToolId::Ink,saved.revision,Change::Enabled(true)).unwrap();
+        assert!(replace_local_build(&data,&bytes,active.revision,&old.sha256).is_err());
+        let saved=crate::storage::update_tool_dir(&data,ToolId::Ink,active.revision,Change::Enabled(false)).unwrap();
+        fs::write(data.join("tool-build-backups"),b"blocked").unwrap();
+        assert!(replace_local_build(&data,&bytes,saved.revision,&old.sha256).is_err());assert_eq!(installed(&data,ToolId::Ink,&saved).unwrap().info.sha256,old.sha256);
+        fs::remove_file(data.join("tool-build-backups")).unwrap();fs::create_dir(data.join("config.tmp")).unwrap();
+        assert!(replace_local_build(&data,&bytes,saved.revision,&old.sha256).is_err());assert_eq!(crate::storage::tool_record_dir(&data,ToolId::Ink).unwrap(),saved);
+        fs::remove_dir(data.join("config.tmp")).unwrap();let switched=replace_local_build(&data,&bytes,saved.revision,&old.sha256).unwrap();
+        assert_eq!(switched.installed_version,saved.installed_version);assert_eq!(switched.order,saved.order);assert_eq!(switched.entry_visible,saved.entry_visible);assert!(!switched.enabled);
+        assert!(replace_local_build(&data,&bytes,saved.revision,&old.sha256).is_err()); // Lost reply: reconcile, do not repeat.
+        assert_eq!(replace_local_build(&data,&bytes,switched.revision,&new.sha256).unwrap(),switched);
+        assert_eq!(fs::read(version_dir(&data,ToolId::Ink,&old.sha256,false).unwrap().join("official.qgtool")).unwrap(),old_bytes);
+        assert!(data.join("tool-build-backups/ink").read_dir().unwrap().next().is_some());
+        assert!(install(&data,&old_bytes,switched.revision).is_err());
+        let restored=replace_local_build(&data,&old_bytes,switched.revision,&new.sha256).unwrap();assert_eq!(restored.installed_sha256,Some(old.sha256));
+        assert!(local_build_access("main",true).is_err());assert!(local_build_access("manager",false).is_err());assert!(local_build_access("manager",true).is_ok());
+    }
 
     #[test]
     fn package_activation_failure_retains_only_an_inactive_verified_version() {

@@ -34,27 +34,6 @@ impl ResourceService{
   Ok(ImageBudgetStatus{limit_micros,reserved_micros})
  }
 }
-/// Called in the same transaction as Running/execution_count, before any send.
-pub(crate) fn reserve(tx:&rusqlite::Transaction<'_>,task:&Task)->Result<(),String>{
- let(id,amount)=available_approval(tx,&task.request.capability)?;
- tx.execute("INSERT INTO image_budget_reservations VALUES(?1,?2,?3,?4)",rusqlite::params![task.id,task.attempt,id,amount]).map_err(|e|e.to_string())?;Ok(())
-}
-
-fn available_approval(connection:&rusqlite::Connection,reference:&CapabilityRef)->Result<(String,i64),String>{
- let limit:Option<i64>=connection.query_row("SELECT limit_micros FROM image_budget WHERE id=1",[],|r|r.get(0)).optional().map_err(|e|e.to_string())?;let limit=limit.ok_or("尚未设置图片调用总额度")?;
- let approval:Option<(String,i64,i64)>=connection.query_row("SELECT id,ceiling_micros,expires_at_s FROM image_cost_approvals WHERE connection_id=?1 AND capability_id=?2 AND revision=?3 ORDER BY rowid DESC LIMIT 1",rusqlite::params![reference.connection_id,reference.capability_id,reference.revision],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).optional().map_err(|e|e.to_string())?;
- let(id,amount,expires)=approval.ok_or("模型费用上限尚未核验或已过期")?;
- #[cfg(not(any(test,feature="desktop-diagnostics")))]
- if !id.starts_with("scoped-"){return Err("模型费用规则缺少适用范围，不会发送请求".into())}
- // Never fall back to an older, cheaper approval when the latest one expires.
- if expires<=now_s()? as i64{return Err("模型费用上限尚未核验或已过期".into())}
- let reserved:i64=connection.query_row("SELECT COALESCE(sum(r.amount_micros),0) FROM image_budget_reservations r LEFT JOIN image_budget_releases f ON f.task_id=r.task_id AND f.attempt=r.attempt WHERE f.task_id IS NULL",[],|r|r.get(0)).map_err(|e|e.to_string())?;
- if reserved.checked_add(amount).filter(|total|*total<=limit).is_none(){return Err("剩余图片调用额度不足，不会发送请求".into())}
- Ok((id,amount))
-}
-impl ResourceService{
- pub fn check_image_budget(&self,reference:&CapabilityRef)->Result<(),String>{available_approval(&self.store.connection,reference).map(|_|())}
-}
 #[cfg(test)]mod settings_tests{
  use super::*;
  #[test]fn setting_total_cap_never_authorizes_unverified_model_or_resets_after_restart(){
@@ -64,7 +43,5 @@ impl ResourceService{
   host.establish_image_budget(2_000_001).unwrap();host.establish_image_budget(2_000_001).unwrap();assert!(host.establish_image_budget(3_000_000).is_err());
   drop(host);let mut host=ResourceService::open(&root).unwrap();let status=host.image_budget_status().unwrap();assert_eq!(status.limit_micros,Some(2_000_001));assert_eq!(status.reserved_micros,0);
   assert!(host.establish_image_budget(1).is_err());assert!(host.task_snapshot().unwrap().is_empty());
-  let reference=CapabilityRef{connection_id:"unverified".into(),capability_id:"image".into(),revision:"1".into()};
-  assert!(host.check_image_budget(&reference).unwrap_err().contains("费用上限尚未核验"));
  }
 }

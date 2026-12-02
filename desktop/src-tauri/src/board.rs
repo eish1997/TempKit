@@ -234,6 +234,10 @@ fn setup_tray(app:&tauri::App)->tauri::Result<()>{
 }
 pub fn run(){let context=tauri::tauri_build_context!();let stop=Arc::new(AtomicBool::new(false));let worker_stop=stop.clone();
  let built=tauri::Builder::default().plugin(tauri_plugin_updater::Builder::new().build()).manage(crate::updates::Host::default()).manage(crate::tool_windows::Runtime::default()).register_uri_scheme_protocol("qgtool",crate::tool_windows::serve).register_uri_scheme_protocol("qgpanel",crate::tool_windows::serve_panel).manage(crate::ink_windows::InkHost::default()).manage(crate::note_windows::FlushState::default()).manage(State::default()).manage(crate::shortcuts::Host::default()).manage(crate::resource_commands::ResourceHost::default()).setup(move|app|{
+ app.manage(crate::codex_pipe::CostProposal::default());
+ app.manage(crate::codex_selection::SelectionHost::default());
+ app.manage(crate::codex_pipe::Pairings::default());
+ crate::codex_pipe::start(app.handle())?;
  for id in [crate::tool_registry::ToolId::Ink,crate::tool_registry::ToolId::Notes]{
   app.state::<crate::tool_windows::Runtime>().restore(app.handle(),id)?;
  }
@@ -271,6 +275,7 @@ pub fn run(){let context=tauri::tauri_build_context!();let stop=Arc::new(AtomicB
   crate::tool_windows::tools_flush,
   crate::tool_install::tools_set_enabled,
   crate::tool_install::tools_install_package,
+  crate::tool_install::tools_replace_local_build,
   crate::tool_windows::tool_theme,
   crate::tool_windows::tool_context,
   crate::official_tools::tools_inspect_package,
@@ -294,6 +299,8 @@ pub fn run(){let context=tauri::tauri_build_context!();let stop=Arc::new(AtomicB
   manager_recovery_request,
   board_recovery_complete,
   manager_page_size,
+  crate::codex_pipe::codex_cost_proposal,
+  crate::resource_commands::confirm_cost_rule,
   crate::resource_commands::image_budget,
   crate::resource_commands::image_storage,
   crate::resource_commands::gateway_image_binding,
@@ -342,6 +349,12 @@ pub fn run(){let context=tauri::tauri_build_context!();let stop=Arc::new(AtomicB
   crate::resource_commands::migration_verify,
   crate::resource_commands::migration_prepare,
   crate::resource_commands::resource_read,
+  crate::codex_selection::codex_selection_reply,
+  crate::codex_pipe::codex_board_id,
+  crate::codex_pipe::codex_pair_isolated,
+  crate::codex_pipe::codex_pair,
+  crate::codex_pipe::codex_connections,
+  crate::codex_pipe::codex_disconnect,
   crate::updates::updates_read,crate::updates::updates_check,crate::updates::updates_restart,crate::updates::updates_preference,crate::updates::updates_save_failed,
   board_subscribe,
   board_view,

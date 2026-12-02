@@ -2,6 +2,8 @@
 pub mod contracts;
 pub mod store;
 pub mod resources;
+pub mod image_trials;
+#[cfg(windows)] pub mod codex_client_state;
 pub mod decode_worker;
 pub mod migration;
 pub mod tasks;
@@ -58,3 +60,4 @@ pub mod image_cost_rules;
 
 #[cfg(windows)]
 pub mod overlay_window;
+#[cfg(windows)] pub mod codex_peer;

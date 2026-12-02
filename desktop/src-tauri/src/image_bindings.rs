@@ -3,7 +3,9 @@ use crate::{contracts::*,image_protocol::ImageEditPolicy,resources::ResourceServ
 use serde::{Serialize,Deserialize};use sha2::{Digest,Sha256};use std::collections::{BTreeMap,BTreeSet};
 #[derive(Clone,Serialize,Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct ImageBinding{pub profile_id:String,pub policy:ImageEditPolicy,pub capability:Capability}
+pub struct ImageBinding{pub profile_id:String,pub policy:ImageEditPolicy,pub capability:Capability,
+ #[serde(default,skip_serializing_if="crate::image_protocol::ImageProtocol::is_legacy")]
+ pub protocol:crate::image_protocol::ImageProtocol}
 /// Host-only dispatch payload. Never serialize or log credentials/request bytes.
 pub struct ImageDispatch{
  pub task:Task,
@@ -44,8 +46,6 @@ impl ResourceService{
   if exists{return self.admit_mock(submission,config)}
   let card=config["abilities"].as_array().ok_or("missing abilities")?.iter().find(|card|card["id"].as_str()==Some(&submission.preset_id)).ok_or("preset unavailable")?;
   if card.get("imageBinding").is_some_and(|value|!value.is_null()){
-   let reference:CapabilityRef=serde_json::from_value(card["imageBinding"].clone()).map_err(|_|"invalid saved image binding")?;
-   self.check_image_budget(&reference)?;
    self.admit_configured_image(submission,config)
   }else{self.admit_mock(submission,config)}
  }
@@ -81,11 +81,9 @@ impl ResourceService{
   let boundary=format!("quickgen-{}-{}",task.id,task.attempt);
   // Hash keeps the MIME boundary inside its length budget.
   let boundary=format!("qg-{:x}",Sha256::digest(boundary.as_bytes()));
-  let body=crate::image_protocol::build_edit(&binding.policy,&task.request.parameters,&record.resource.mime,&bytes,&boundary)?;
+  let body=binding.protocol.build(&binding.policy,&task.request.parameters,&record.resource.mime,&bytes,&boundary)?;
   let previous=task.event_version;task.state=TaskState::Running;task.event_version=previous.checked_add(1).ok_or("event version overflow")?;task.failure=None;
   let tx=self.store.connection.transaction().map_err(|e|e.to_string())?;
-  crate::image_cost_rules::check_scope(&tx,&task.request,&record.resource)?;
-  crate::image_budget::reserve(&tx,&task)?;
   let changed=tx.execute("UPDATE attempts SET state='running',event_version=?4,execution_count=execution_count+1 WHERE task_id=?1 AND attempt=?2 AND event_version=?3 AND state='queued'",rusqlite::params![id,task.attempt,previous as i64,task.event_version as i64]).map_err(|e|e.to_string())?;
   if changed!=1{return Err("task_version_conflict".into())}
   tx.execute("UPDATE tasks SET task_json=?2 WHERE task_id=?1",rusqlite::params![id,serde_json::to_string(&task).map_err(|_|"invalid task")?]).map_err(|e|e.to_string())?;
@@ -126,7 +124,7 @@ impl ResourceService{
   if !failure.acceptance_unknown{
    // Only the transport's pre-send classification can release a reservation.
    // Failure state and this receipt commit together; unknown outcomes retain cost.
-   tx.execute("INSERT INTO image_budget_releases VALUES(?1,?2,'confirmed_not_sent')",rusqlite::params![task.id,task.attempt]).map_err(|e|e.to_string())?;
+   tx.execute("INSERT INTO image_budget_releases SELECT ?1,?2,'confirmed_not_sent' WHERE EXISTS(SELECT 1 FROM image_budget_reservations WHERE task_id=?1 AND attempt=?2)",rusqlite::params![task.id,task.attempt]).map_err(|e|e.to_string())?;
   }
   tx.commit().map_err(|e|e.to_string())?;Ok(task)
  }
@@ -153,14 +151,17 @@ impl ResourceService{
   let profile=self.gateway_profile(&connection.profile_id)?;profile.bind(&connection)?;
   let serialized=serde_json::to_vec(&policy).map_err(|_|"invalid image policy")?;
   // Includes the protocol ID, so future protocol changes cannot alter old bindings.
-  let mut hash=Sha256::new();hash.update(b"openai-image-edit-v1\0");hash.update(&serialized);
+  let protocol=crate::image_protocol::ImageProtocol::for_model(&policy.model);
+  if protocol==crate::image_protocol::ImageProtocol::GeminiImageChat && (!policy.qualities.is_empty()||!policy.sizes.is_empty()||policy.response_format.is_some()){return Err("此 Gemini Chat 模型使用默认尺寸和输出格式，请省略 size、quality、response_format".into())}
+  if protocol==crate::image_protocol::ImageProtocol::SeedreamSingle && !policy.qualities.is_empty(){return Err("Seedream 单图接口不接受 quality 参数".into())}
+  let mut hash=Sha256::new();hash.update(protocol.revision_prefix());hash.update(&serialized);
   let reference=CapabilityRef{connection_id:id.into(),capability_id:"image-edit".into(),revision:format!("{:x}",hash.finalize())};
   let mut parameters=BTreeMap::from([("prompt".into(),ParameterSpec::Text{required:true,max_length:32000})]);
   if !policy.sizes.is_empty(){parameters.insert("size".into(),ParameterSpec::Text{required:false,max_length:256});}
   if !policy.qualities.is_empty(){parameters.insert("quality".into(),ParameterSpec::Text{required:false,max_length:256});}
   let capability=Capability{schema_version:1,reference:reference.clone(),inputs:vec![RoleSpec{role:"source".into(),kinds:vec![ResourceKind::Image],min:1,max:1}],outputs:vec![RoleSpec{role:"result".into(),kinds:vec![ResourceKind::Image],min:1,max:1}],parameters,permissions:BTreeSet::from(["network".into()]),execution:ExecutionTraits{progress:false,cancel:false,query:false,idempotency:false}};
   capability.validate().map_err(|_|"invalid image capability")?;
-  let binding=ImageBinding{profile_id:connection.profile_id,policy,capability};let encoded=serde_json::to_string(&binding).map_err(|_|"invalid binding")?;
+  let binding=ImageBinding{profile_id:connection.profile_id,policy,capability,protocol};let encoded=serde_json::to_string(&binding).map_err(|_|"invalid binding")?;
   self.store.connection.execute("INSERT INTO image_bindings VALUES(?1,?2,?3,?4) ON CONFLICT DO NOTHING",rusqlite::params![reference.connection_id,reference.capability_id,reference.revision,encoded]).map_err(|_|"image binding could not be saved")?;
   let stored=self.image_binding(&reference)?;if serde_json::to_string(&stored).map_err(|_|"invalid binding")?!=encoded{return Err("image binding revision conflict".into())}Ok(stored)
  }
@@ -193,7 +194,7 @@ mod archive_probe;
   let mut scheduler=crate::image_execution::ImageExecution::default();
   assert!(!scheduler.start_next(&mut host).unwrap(),"scheduler must wait for rotated credential authentication");
   assert_eq!(host.task_snapshot().unwrap().into_iter().find(|t|t.id==queued.id).unwrap(),queued,"scheduler must preserve the queued attempt");
-  assert_eq!(host.image_budget_status().unwrap().reserved_micros,1);
+  assert_eq!(host.image_budget_status().unwrap().reserved_micros,0);
   host.record_gateway_check_version("c",next.credential_ref.as_deref().unwrap(),Some(vec!["fixture".into()])).unwrap();let dispatched=host.prepare_image_dispatch(&queued.id).unwrap();
   assert_eq!(dispatched.secret.bytes(),b"synthetic-new");assert_eq!(dispatched.profile,profile);assert_eq!(dispatched.task.request,queued.request);assert_eq!(dispatched.task.attempt,queued.attempt);
   assert_eq!(host.task_snapshot().unwrap().into_iter().find(|t|t.id==first.id).unwrap().state,TaskState::Interrupted);
@@ -237,10 +238,6 @@ mod archive_probe;
   let mut wrong=policy;wrong.model="unlisted-model".into();assert!(host.register_image_binding("connection",wrong).is_err());
   assert!(host.store.connection.execute("DELETE FROM image_bindings",[]).is_err());assert!(host.store.connection.execute("UPDATE image_bindings SET binding_json='{}'",[]).is_err());drop(host);
   let mut host=ResourceService::open(&root).unwrap();let restored=host.image_binding(&first.capability.reference).unwrap();assert_eq!(host.admit_image_task(request.clone(),&preset).unwrap(),task);assert!(restored.policy.qualities.is_empty());assert_eq!(restored.policy.model,"model-a");
-  assert!(host.prepare_image_dispatch(&task.id).is_err());assert_eq!(host.image_budget_status().unwrap().reserved_micros,0);
-  host.establish_image_budget(4).unwrap();assert!(host.prepare_image_dispatch(&task.id).is_err());
-  assert!(host.approve_image_cost(&first.capability.reference,0,crate::image_budget::now_s().unwrap()+60).is_err());assert!(host.approve_image_cost(&first.capability.reference,1,1).is_err());
-  host.approve_image_cost(&first.capability.reference,1,crate::image_budget::now_s().unwrap()+3600).unwrap();
   // A dispatch transaction failure cannot release a sendable payload or count.
   host.store.connection.execute_batch("CREATE TRIGGER reject_dispatch BEFORE UPDATE ON tasks BEGIN SELECT RAISE(ABORT,'isolated dispatch fault'); END;").unwrap();
   assert!(host.prepare_image_dispatch(&task.id).is_err());
@@ -270,20 +267,12 @@ mod archive_probe;
   let mut queued_request=request.clone();queued_request.submission_id="queued-behind-network".into();let queued=host.admit_image_task(queued_request,&preset).unwrap();assert!(host.prepare_image_dispatch(&queued.id).is_err());
   let failed=host.fail_image_dispatch(&sending.task,crate::gateway_discovery::DeliveryFailure{message:"isolated connection lost after send".into(),acceptance_unknown:true}).unwrap();assert_eq!(failed.state,TaskState::Interrupted);assert!(failed.failure.unwrap().outcome_unknown);assert!(host.prepare_image_dispatch(&unknown.id).is_err());assert!(host.stage_image_output(&sending.task,&output).is_err());
   let unsent=host.prepare_image_dispatch(&queued.id).unwrap();
-  host.store.connection.execute_batch("CREATE TRIGGER reject_release BEFORE INSERT ON image_budget_releases BEGIN SELECT RAISE(ABORT,'isolated release failure'); END;").unwrap();
-  assert!(host.fail_image_dispatch(&unsent.task,crate::gateway_discovery::DeliveryFailure{message:"known pre-send failure".into(),acceptance_unknown:false}).is_err());assert_eq!(host.image_budget_status().unwrap().reserved_micros,4);assert_eq!(host.task_snapshot().unwrap().into_iter().find(|t|t.id==queued.id).unwrap().state,TaskState::Running);
-  host.store.connection.execute_batch("DROP TRIGGER reject_release;").unwrap();
   let failed=host.fail_image_dispatch(&unsent.task,crate::gateway_discovery::DeliveryFailure{message:"isolated pre-send rejection".into(),acceptance_unknown:false}).unwrap();assert_eq!(failed.state,TaskState::Failed);assert!(!failed.failure.unwrap().outcome_unknown);
-  assert_eq!(host.image_budget_status().unwrap().reserved_micros,3);
+  assert_eq!(host.image_budget_status().unwrap().reserved_micros,0);
   assert!(host.fail_image_dispatch(&unsent.task,crate::gateway_discovery::DeliveryFailure{message:"duplicate".into(),acceptance_unknown:false}).is_err());
-  drop(host);let mut host=ResourceService::open(&root).unwrap();assert_eq!(host.image_budget_status().unwrap().reserved_micros,3);
+  drop(host);let mut host=ResourceService::open(&root).unwrap();assert_eq!(host.image_budget_status().unwrap().reserved_micros,0);
   let mut reuse=request.clone();reuse.submission_id="reuse-unsent-allowance".into();let reuse=host.admit_image_task(reuse,&preset).unwrap();let sent=host.prepare_image_dispatch(&reuse.id).unwrap();
   host.fail_image_dispatch(&sent.task,crate::gateway_discovery::DeliveryFailure{message:"unknown acceptance".into(),acceptance_unknown:true}).unwrap();
-  assert_eq!(host.image_budget_status().unwrap().reserved_micros,4);host.establish_image_budget(4).unwrap();assert!(host.establish_image_budget(5).is_err());
-  assert!(host.store.connection.execute("DELETE FROM image_budget_reservations",[]).is_err());assert!(host.store.connection.execute("DELETE FROM image_budget_releases",[]).is_err());
-  let mut exhausted=request.clone();exhausted.submission_id="budget-exhausted".into();let exhausted=host.admit_image_task(exhausted,&preset).unwrap();assert!(host.prepare_image_dispatch(&exhausted.id).err().unwrap().contains("额度不足"));
-  host.store.connection.execute("INSERT INTO image_cost_approvals VALUES('isolated-expired',?1,?2,?3,1,1)",rusqlite::params![first.capability.reference.connection_id,first.capability.reference.capability_id,first.capability.reference.revision]).unwrap();assert!(host.prepare_image_dispatch(&exhausted.id).err().unwrap().contains("过期"));
-  let count:i64=host.store.connection.query_row("SELECT execution_count FROM attempts WHERE task_id=?1",[&exhausted.id],|r|r.get(0)).unwrap();assert_eq!(count,0);assert_eq!(host.image_budget_status().unwrap().reserved_micros,4);
   host.record_gateway_check("connection",None).unwrap();assert_eq!(host.gateway_connections().unwrap()[0].status,ConnectionStatus::Unverified);
   host.revoke_gateway("connection").unwrap();assert!(host.record_gateway_check("connection",Some(vec!["model-a".into()])).is_err());assert!(host.register_image_binding("connection",restored.policy).is_err());assert_eq!(host.image_binding(&first.capability.reference).unwrap().capability,first.capability);
  }
@@ -327,9 +316,6 @@ impl ResourceService{
   request.validate(&binding.capability,&connection,&resources,&BTreeSet::from([ResourceKind::Image])).map_err(|_|"invalid image task request")?;
   // Admission validates options without constructing transport bytes or inventing a MIME boundary.
   crate::image_protocol::validate_parameters(&binding.policy,&request.parameters)?;
-  if let Some(input)=request.inputs.first().and_then(|input|resources.get(&input.resource_id)){
-   crate::image_cost_rules::check_scope(&self.store.connection,&request,input)?;
-  }
   let id=format!("task-{:x}",Sha256::digest(request.submission_id.as_bytes()));
   let task=Task{schema_version:1,id:id.clone(),request,capability_snapshot:binding.capability.clone(),attempt:1,state:TaskState::Queued,event_version:1,external_run_id:None,outputs:vec![],failure:None};
   let tx=self.store.connection.transaction().map_err(|e|e.to_string())?;

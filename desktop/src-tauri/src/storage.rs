@@ -186,6 +186,43 @@ fn hydrate(dir:&std::path::Path,mut config:Value)->Result<Value,String>{
   if let Some(name)=item["coverFile"].as_str(){let path=dir.join("covers").join(name);match fs::read(path){Ok(bytes)=>{let mime=if name.ends_with(".png"){"image/png"}else if name.ends_with(".webp"){"image/webp"}else{"image/jpeg"};item["cover"]=json!(format!("data:{};base64,{}",mime,base64::engine::general_purpose::STANDARD.encode(bytes)));},Err(_)=>{item["cover"]=json!("");item["coverWarning"]=json!("封面副本缺失");}}}
  }Ok(config)
 }
+
+/// Receipt and card commit together under the configuration lock. A later card
+/// deletion preserves the receipt, including when the original response was lost.
+pub(crate) fn save_trial_card(app:&tauri::AppHandle,subject:&str,key:&str,name:&str,task:&quickgen_desktop::contracts::Task,ready:bool)->Result<Value,String>{
+ use sha2::{Digest,Sha256};
+ if name.trim().is_empty()||name.chars().count()>24{return Err("预设名称须为 1–24 个字符".into())}
+ if key.trim().is_empty()||key.len()>128{return Err("存卡操作号无效".into())}
+ if task.state!=quickgen_desktop::contracts::TaskState::Succeeded || task.request.preset_id!=quickgen_desktop::image_trials::TRIAL_SOURCE{return Err("仅能从成功试跑创建预设".into())}
+ let identity=serde_json::to_vec(&(subject,key)).map_err(|_|"操作号无效")?;
+ let id=format!("trial-card-{:x}",Sha256::digest(identity));
+ let mut params=task.request.parameters.clone();
+ let Some(quickgen_desktop::contracts::ParameterValue::Text(prompt))=params.remove("prompt")else{return Err("试跑快照缺少提示词".into())};
+ let card=json!({"id":id,"name":name,"prompt":prompt,"cover":"","imageBinding":task.request.capability,"imageParameters":params});
+ let receipt=json!({"cardId":id,"sourceTask":task.id,"name":name});
+ let result=commit_trial_card(&directory(app)?,card,receipt,ready)?;
+ app.emit("config-changed","abilities").map_err(|e|e.to_string())?;
+ Ok(result)
+}
+
+fn commit_trial_card(dir:&std::path::Path,card:Value,receipt:Value,ready:bool)->Result<Value,String>{
+ let _guard=LOCK.lock().map_err(|e|e.to_string())?;
+ let id=card["id"].as_str().ok_or("无效卡片")?;
+ let mut config=read_dir(dir)?;
+ let exists=config["abilities"].as_array().ok_or("无效预设库")?.iter().any(|v|v["id"]==id);
+ if let Some(prior)=config["codexCardReceipts"].get(id){
+    if prior!=&receipt{return Err("存卡操作号已用于其他任务或名称".into())}
+    return Ok(json!({"receipt":receipt,"present":exists}))
+ }
+ if exists{return Err("预设编号冲突".into())}
+ if !ready{return Err("原模型连接不可用，请先修复原连接".into())}
+ if !config["codexCardReceipts"].is_null()&&!config["codexCardReceipts"].is_object(){return Err("存卡记录损坏".into())}
+ config["codexCardReceipts"][id]=receipt.clone();
+ config["abilities"].as_array_mut().ok_or("无效预设库")?.push(card);
+ validate("abilities",&config["abilities"])?;
+ write_dir(dir,config)?;
+ Ok(json!({"receipt":receipt,"present":true}))
+}
 fn write_dir(dir:&std::path::Path,mut config:Value)->Result<(),String>{
  fs::create_dir_all(dir.join("covers")).map_err(|e|e.to_string())?;
  for item in config["abilities"].as_array_mut().unwrap(){
@@ -205,6 +242,28 @@ fn write_dir(dir:&std::path::Path,mut config:Value)->Result<(),String>{
 }
 #[cfg(test)] mod tests{
  use super::*;
+ #[test]
+ fn trial_card_receipt_survives_write_failure_lost_ack_and_deletion(){
+  let dir=temp();
+  let original=defaults();write_dir(&dir,original.clone()).unwrap();
+  let card=json!({"id":"trial-card-test","name":"纹理","prompt":"指令一","cover":"","imageBinding":{"connection_id":"local","capability_id":"model","revision":"one"},"imageParameters":{"quality":"first"}});
+  let receipt=json!({"cardId":card["id"],"sourceTask":"first","name":"纹理"});
+  fs::create_dir(dir.join("config.tmp")).unwrap();
+  assert!(commit_trial_card(&dir,card.clone(),receipt.clone(),true).is_err());
+  let after=read_dir(&dir).unwrap();
+  assert_eq!(after["abilities"],original["abilities"]);assert!(after["codexCardReceipts"].is_null());
+  fs::remove_dir(dir.join("config.tmp")).unwrap();
+  assert_eq!(commit_trial_card(&dir,card.clone(),receipt.clone(),true).unwrap()["present"],true);
+  assert_eq!(commit_trial_card(&dir,card.clone(),receipt.clone(),false).unwrap()["present"],true);
+  let mut changed=read_dir(&dir).unwrap();
+  assert_eq!(changed["abilities"].as_array().unwrap().len(),3);
+  changed["abilities"].as_array_mut().unwrap().retain(|value|value["id"]!=card["id"]);
+  write_dir(&dir,changed).unwrap();
+  assert_eq!(commit_trial_card(&dir,card.clone(),receipt.clone(),true).unwrap()["present"],false);
+  let mut other=receipt;other["sourceTask"]="last".into();
+  assert!(commit_trial_card(&dir,card,other,true).is_err());
+  assert_eq!(read_dir(&dir).unwrap()["abilities"],original["abilities"]);
+ }
  #[test]
  fn tool_order_writes_both_or_neither(){
   use crate::tool_registry::ToolId::{Notes,Ink};

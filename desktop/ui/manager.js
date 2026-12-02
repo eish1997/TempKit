@@ -6,12 +6,21 @@ let abilities=[],cover='';
 // The host owns atomic append and duplicate detection, including across reloads.
 function save(ability){return invoke('add_ability',{ability})}
 function libraryPage(){return {title:'预设库',mount:async ctx=>{
+ let ticket=0;
+ async function render(){
+ const current=++ticket;
  const cfg=await ctx.invoke('load_config');abilities=cfg.abilities;
+ if(current!==ticket || !ctx.active())return;
+ ctx.root.replaceChildren();
  const items=[...presets,...abilities.filter(a=>!presets.some(p=>p.id===a.id))];
  for(const item of items){const row=document.createElement('div');row.className='row';const info=document.createElement('div'),title=document.createElement('strong'),desc=document.createElement('p');title.textContent=item.name;desc.textContent=item.prompt;info.append(title,desc);row.append(info);
  const added=abilities.some(a=>a.id===item.id),button=document.createElement('button');button.id='preset-'+item.id;button.textContent=added?'模型设置':'添加';
  button.onclick=async()=>{if(added)return ctx.push(window.quickgenPresetSettingsPage(item.id));button.disabled=true;try{await ctx.invoke('add_ability',{ability:item});button.textContent='模型设置';button.disabled=false;button.onclick=()=>ctx.push(window.quickgenPresetSettingsPage(item.id));}catch(error){ctx.fail(error);button.disabled=false;}};row.append(button);ctx.root.append(row);
  }
+ }
+ const stop=await window.__TAURI__.event.listen('config-changed',e=>{if(e.payload==='abilities'&&ctx.active())render().catch(ctx.fail);});
+ if(!ctx.active()){stop();return;}ctx.onDispose(stop);
+ await render();
 }};}
 const mode=new URLSearchParams(location.search).get('mode');document.getElementById('heading').textContent=mode==='library'?'预设库':'自定义能力';
 if(['settings','gateway','library','binding'].includes(mode)){

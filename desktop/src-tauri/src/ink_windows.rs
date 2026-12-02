@@ -94,6 +94,7 @@ fn broadcast(app:&tauri::AppHandle)->Result<(),String>{let channels=app.state::<
  {let mut session=host.session.lock().map_err(|e|e.to_string())?;
   if !crate::tool_windows::may_invoke(&window.state::<crate::tool_windows::Runtime>(),window.label(),"ink_mutate"){return Err("工具窗口已结束编辑".into())}
   match &mutation{
+   Mutation::Splice{edits}=>{let screen=screen.as_ref().ok_or("ink surface required")?;if edits.iter().any(|e|e.before.monitor!=screen.key||e.after.iter().any(|o|o.monitor!=screen.key)){return Err("wrong annotation monitor".into())}},
    Mutation::Add{object}|Mutation::Replace{object}|Mutation::Translate{object,..}=>{if !screen.as_ref().is_some_and(|s|s.key==object.monitor){return Err("wrong annotation monitor".into())}},
    Mutation::Erase{ids}=>{let screen=screen.as_ref().ok_or("ink surface required")?;if !session.ids_belong_to(ids,&screen.key){return Err("wrong annotation monitor".into())}},
    Mutation::Viewport{monitor,..}=>{if !screen.as_ref().is_some_and(|s|&s.key==monitor){return Err("wrong annotation monitor".into())}},

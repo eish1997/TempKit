@@ -1,4 +1,4 @@
-﻿param([Parameter(Mandatory=$true)][string]$ExpectedSHA256,[Parameter(Mandatory=$true)][string]$SourceManifest,[string]$ExecutablePath,[ValidateSet('reliable-base','notes-integration','notes-rich','generation','tool-plugins')][string]$Stage='reliable-base',[string]$OutputDirectory,[string]$BuildSourceManifest)
+param([Parameter(Mandatory=$true)][string]$ExpectedSHA256,[Parameter(Mandatory=$true)][string]$SourceManifest,[string]$ExecutablePath,[ValidateSet('reliable-base','notes-integration','notes-rich','generation','tool-plugins','codex-trials')][string]$Stage='reliable-base',[string]$OutputDirectory,[string]$BuildSourceManifest,[string]$ExpectedAdapterSHA256)
 $ErrorActionPreference = 'Stop'
 $desktopRoot = Split-Path -Parent $PSScriptRoot
 $binary = if($ExecutablePath){(Resolve-Path -LiteralPath $ExecutablePath).Path}else{Join-Path $desktopRoot 'src-tauri\target\release\quickgen-desktop.exe'}
@@ -13,7 +13,7 @@ foreach($entry in $sourceHashes.PSObject.Properties){
  if((Get-FileHash -LiteralPath $path).Hash -ne $entry.Value){throw ('Source changed after acceptance: '+$entry.Name)}
 }
 $buildSourceHashes=$null
-if($Stage -in @('generation','notes-rich','tool-plugins')){
+if($Stage -in @('generation','notes-rich','tool-plugins','codex-trials')){
  if(-not $BuildSourceManifest){throw 'Packaging this stage requires the frozen executable build source manifest.'}
  $buildSourceHashes=Get-Content -LiteralPath $BuildSourceManifest -Raw|ConvertFrom-Json
  foreach($entry in $buildSourceHashes.PSObject.Properties){
@@ -26,12 +26,19 @@ if($Stage -in @('generation','notes-rich','tool-plugins')){
  }
 }
 $name = 'QuickGen-Windows-candidate-' + $digest.Substring(0,12).ToLowerInvariant()
+$hostFilename='QuickGen.exe'
+if($Stage -eq 'codex-trials'){
+ $hostFilename='quickgen-desktop.exe'
+ $adapter=Join-Path (Split-Path -Parent $binary) 'tempkit-mcp.exe'
+ if(!$ExpectedAdapterSHA256 -or (Get-FileHash -LiteralPath $adapter).Hash -ne $ExpectedAdapterSHA256){throw 'Adapter differs from expected candidate.'}
+}
 $dist = if($OutputDirectory){[IO.Path]::GetFullPath($OutputDirectory)}else{Join-Path $desktopRoot 'dist'}
 $folder = Join-Path $dist $name
 $zip = $folder + '.zip'
 if ((Test-Path -LiteralPath $folder) -or (Test-Path -LiteralPath $zip)) { throw "Candidate already exists: $folder. Preserve it instead of overwriting." }
 New-Item -ItemType Directory -Path $folder -Force | Out-Null
-Copy-Item -LiteralPath $binary -Destination (Join-Path $folder 'QuickGen.exe')
+Copy-Item -LiteralPath $binary -Destination (Join-Path $folder $hostFilename)
+if($Stage -eq 'codex-trials'){Copy-Item -LiteralPath $adapter -Destination $folder}
 [ordered]@{stage=$Stage;executableSHA256=$digest;buildFeatures='default (desktop-diagnostics disabled)';sourceHashes=$sourceHashes;executableBuildSourceHashes=$buildSourceHashes}|ConvertTo-Json -Depth 5|Set-Content -LiteralPath (Join-Path $folder '构建信息.json') -Encoding UTF8
 $notes = @'
 QuickGen Windows 可靠底座版
@@ -102,13 +109,27 @@ if($Stage -eq 'generation'){
 Set-Content -LiteralPath (Join-Path $folder '使用说明.txt') -Value $notes -Encoding UTF8
 $recoverySource = if($Stage -eq 'generation'){Join-Path $desktopRoot '../docs/quickgen/generation-recovery.md'}elseif($Stage -in @('notes-integration','notes-rich','tool-plugins')){Join-Path $desktopRoot '../docs/quickgen/notes-recovery.md'}else{Join-Path $desktopRoot '../docs/quickgen/recovery.md'}
 Copy-Item -LiteralPath $recoverySource -Destination (Join-Path $folder '备份与恢复.md')
-Set-Content -LiteralPath (Join-Path $folder 'SHA256SUMS.txt') -Value "$digest  QuickGen.exe" -Encoding ASCII
+if($Stage -eq 'codex-trials'){
+ $licenseDir=New-Item -ItemType Directory -Path (Join-Path $folder '第三方许可')
+ Get-ChildItem -LiteralPath (Join-Path $desktopRoot 'ui/vendor/licenses') -File | Copy-Item -Destination $licenseDir.FullName
+ Copy-Item -Force -LiteralPath (Join-Path $desktopRoot '../docs/quickgen/codex-trials.md') -Destination (Join-Path $folder '使用说明.txt')
+ $sums=@("$digest  $hostFilename","$ExpectedAdapterSHA256  tempkit-mcp.exe")
+}else{$sums=@("$digest  $hostFilename")}
+Set-Content -LiteralPath (Join-Path $folder 'SHA256SUMS.txt') -Value $sums -Encoding ASCII
 Compress-Archive -LiteralPath $folder -DestinationPath $zip
 # Check the packaged bytes, not just the source executable.
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $archive = [System.IO.Compression.ZipFile]::OpenRead($zip)
 try {
- $entry = @($archive.Entries | Where-Object { $_.Name -eq 'QuickGen.exe' })
+ $entry = @($archive.Entries | Where-Object { $_.Name -eq $hostFilename })
+ if($Stage -eq 'codex-trials'){
+  $expected=@($hostFilename,'tempkit-mcp.exe','构建信息.json','使用说明.txt','备份与恢复.md','SHA256SUMS.txt')
+  $expected+=@(Get-ChildItem -LiteralPath (Join-Path $desktopRoot 'ui/vendor/licenses') -File | ForEach-Object {'第三方许可/'+$_.Name})
+  $actual=@($archive.Entries|Where-Object {$_.Name}|ForEach-Object {($_.FullName.Replace('\','/') -split '/',2)[1]})
+  if(Compare-Object ($expected|Sort-Object) ($actual|Sort-Object)){throw 'Unexpected Codex trial package contents.'}
+  $stream=($archive.Entries|Where-Object {$_.Name -eq 'tempkit-mcp.exe'}).Open()
+  try{if((Get-FileHash -InputStream $stream).Hash -ne $ExpectedAdapterSHA256){throw 'Packaged adapter hash mismatch.'}}finally{$stream.Dispose()}
+ }
  if($Stage -eq 'generation'){
   $expected=@('QuickGen.exe','构建信息.json','使用说明.txt','备份与恢复.md','SHA256SUMS.txt','验收状态.md','兼容配置参考.json')|Sort-Object
   $actual=@($archive.Entries|Where-Object {$_.Name}|ForEach-Object {$_.Name})|Sort-Object

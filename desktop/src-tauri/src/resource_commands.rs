@@ -6,7 +6,7 @@ use base64::Engine;
 #[cfg(feature="desktop-diagnostics")]
 #[path="performance_trace.rs"]mod performance_trace;
 type Reply=Result<serde_json::Value,String>;
-enum Operation {ImageBudget(Option<u64>),ImageStorage(String),
+enum Operation {ConfirmCost(quickgen_desktop::image_cost_rules::ImageCostRule),TrialRetrySave(String,String),TrialSave(String,String,String,String),TrialModels,TrialFind(String,String),TrialStart(String,String,String,quickgen_desktop::image_trials::TrialSpec),ImageBudget(Option<u64>),ImageStorage(String),
 #[cfg(feature="desktop-diagnostics")] GenerationTest(String),
 ReadImageBinding(quickgen_desktop::contracts::CapabilityRef),UnbindImagePreset(String,serde_json::Value),BindImagePreset(String,String,quickgen_desktop::image_protocol::ImageEditPolicy,quickgen_desktop::contracts::Parameters,serde_json::Value),ImageStart(String),ImageShutdown,ImageResume,ImageRetrySave(String,u32,u64),GatewayProbe(String,mpsc::Sender<Result<(quickgen_desktop::gateway_profiles::GatewayProfile,quickgen_desktop::credential_vault::Secret,String),String>>),GatewayProbeCheck(String,String,Option<Vec<String>>),GatewayList,GatewayConfigure(quickgen_desktop::gateway_profiles::GatewayProfile,quickgen_desktop::credential_vault::Secret),GatewayRotate(String,String,String,quickgen_desktop::credential_vault::Secret),GatewayRevoke(String),CopyRead(String,mpsc::Sender<Result<(String,Vec<u8>),String>>),PrepareDrag(String,mpsc::Sender<Result<quickgen_desktop::drag_exports::DragCopy,String>>),Notes,NoteCreate([f64;4],String),NoteGet(String,bool),NotePatch(String,quickgen_desktop::notes::NotePatch),
 #[cfg(feature="desktop-diagnostics")] ReviewFault(bool),
@@ -17,6 +17,10 @@ struct ReadRequest {operation:Operation,reply:mpsc::Sender<Reply>,#[cfg(feature=
 impl Operation {
  fn trace_name(&self)->&'static str {
   match self {
+   Self::ConfirmCost(_)=>"confirm_cost_rule",Self::TrialModels=>"trial_models",
+   Self::TrialSave(..)=>"trial_save",
+   Self::TrialRetrySave(..)=>"trial_retry_save",
+   Self::TrialFind(..)=>"trial_find",Self::TrialStart(..)=>"trial_start",
    Self::ImageBudget(..)=>"image_budget",Self::ImageStorage(..)=>"image_storage",Self::GenerationTest(..)=>"fixture",
    Self::ReadImageBinding(..)=>"binding_read",Self::UnbindImagePreset(..)=>"binding_remove",Self::BindImagePreset(..)=>"binding_save",
    Self::ImageStart(..)=>"image_start",Self::ImageShutdown=>"image_shutdown",Self::ImageResume=>"image_resume",Self::ImageRetrySave(..)=>"image_retry_save",
@@ -88,7 +92,7 @@ async fn dispatch(window:tauri::WebviewWindow,operation:Operation)->Reply {
                     };
                     if let Some(request)=request {
                     #[cfg(feature="desktop-diagnostics")] let timing={let name=match &request.operation{Operation::NotePatch(..)=>"note",Operation::Feed(..)=>"feed",Operation::Tasks=>"query",_=>"other"};let operation=request.operation.trace_name();performance_trace::record_operation(&format!("{name}.queue"),Some(operation),request.queued);(name,operation,performance_trace::start())};
-                    wake=matches!(&request.operation,Operation::Submit(_)|Operation::Control(_)|Operation::ImageRetrySave(..));
+                    wake=matches!(&request.operation,Operation::Submit(_)|Operation::TrialStart(..)|Operation::TrialRetrySave(..)|Operation::Control(_)|Operation::ImageRetrySave(..));
                     let result=match &mut service {
                         Ok(service)=>match request.operation {
                             Operation::ImageBudget(limit)=>(||{if let Some(limit)=limit{service.establish_image_budget(limit)?;}serde_json::to_value(service.image_budget_status()?).map_err(|e|e.to_string())})(),
@@ -145,6 +149,29 @@ async fn dispatch(window:tauri::WebviewWindow,operation:Operation)->Reply {
                             Operation::GatewayProbeCheck(id,reference,models)=>{let authenticated=models.is_some();service.record_gateway_check_version(&id,&reference,models).map(|_|{if authenticated{wake=true;}serde_json::json!({"active":true})})},
                             Operation::GatewayRotate(id,reference,account,token)=>service.rotate_gateway_credential(&id,&reference,&account,token).and_then(|v|serde_json::to_value(v).map_err(|_|"connection response unavailable".into())),
                             Operation::GatewayList=>service.gateway_connection_summaries().and_then(|v|serde_json::to_value(v).map_err(|_|"connection list unavailable".into())),
+                            Operation::ConfirmCost(rule)=>service.install_image_cost_rule(&rule).map(serde_json::Value::String),
+                            Operation::TrialModels=>service.trial_models().map(serde_json::Value::Array),
+                            Operation::TrialSave(subject,operation,key,name)=>(||{
+                                let task=service.find_trial(&subject,&operation)?.ok_or("未查到本次配对的试跑")?;
+                                let ready=service.gateway_connections()?.iter().any(|c|c.id==task.request.capability.connection_id && c.status==quickgen_desktop::contracts::ConnectionStatus::Ready);
+                                crate::storage::save_trial_card(&app,&subject,&key,&name,&task,ready)
+                            })(),
+                            Operation::TrialFind(subject,operation)=>service.find_trial(&subject,&operation).and_then(|task|{
+                                let retry=task.as_ref().is_some_and(|t|image_worker.status().is_some_and(|w|w.task_id==t.id && w.attempt==t.attempt && w.save_failed) || t.failure.as_ref().is_some_and(|f|f.stage==quickgen_desktop::contracts::FailureStage::Archive));
+                                let mut value=serde_json::to_value(task).map_err(|_|"试跑记录编码失败")?;
+                                if retry{value["savePending"]=true.into();}
+                                Ok(value)
+                            }),
+                            Operation::TrialRetrySave(subject,operation)=>(||{
+                                let task=service.find_trial(&subject,&operation)?.ok_or("未查到本次配对的试跑")?;
+                                if image_worker.status().is_some_and(|w|w.task_id==task.id && w.save_failed){
+                                    image_worker.retry_task_save(service,&task.id,task.attempt,task.event_version)?;
+                                }else{
+                                    service.control_mock(quickgen_desktop::tasks::TaskControl{task_id:task.id.clone(),attempt:task.attempt,event_version:task.event_version,action:quickgen_desktop::tasks::TaskAction::RetryArchive})?;
+                                }
+                                Ok(serde_json::json!({"taskId":task.id,"operation":operation}))
+                            })(),
+                            Operation::TrialStart(subject,operation,input,spec)=>if image_shutdown{Err("正在退出，无法接收试跑".into())}else{service.start_trial(&subject,&operation,input,spec).and_then(|v|serde_json::to_value(v).map_err(|_|"试跑记录编码失败".into()))},
                             Operation::GatewayConfigure(profile,token)=>service.configure_gateway(profile,token).and_then(|v|serde_json::to_value(v).map_err(|_|"connection response unavailable".into())),
                             Operation::GatewayRevoke(id)=>service.revoke_gateway(&id).map(|_|serde_json::json!({"revoked":true})),
                             Operation::CopyRead(id,reply)=>reply.send(service.read(&id).map(|(record,bytes)|(record.resource.mime,bytes))).map(|_|serde_json::json!(null)).map_err(|_|"copy requester closed".to_string()),
@@ -230,6 +257,22 @@ async fn dispatch(window:tauri::WebviewWindow,operation:Operation)->Reply {
         sender.as_ref().unwrap().try_send(ReadRequest{operation,reply,#[cfg(feature="desktop-diagnostics")] queued:performance_trace::start()}).map_err(|e|format!("resource worker busy or stopped: {e}"))?;
     }
     tauri::async_runtime::spawn_blocking(move||receive.recv().map_err(|e|e.to_string())?).await.map_err(|e|e.to_string())?
+}
+
+pub async fn trial_models(window:tauri::WebviewWindow)->Reply {
+    dispatch(window,Operation::TrialModels).await
+}
+pub async fn trial_find(window:tauri::WebviewWindow,subject:String,operation:String)->Reply{
+    dispatch(window,Operation::TrialFind(subject,operation)).await
+}
+pub async fn trial_save(window:tauri::WebviewWindow,subject:String,operation:String,key:String,name:String)->Reply{
+    dispatch(window,Operation::TrialSave(subject,operation,key,name)).await
+}
+pub async fn trial_retry_save(window:tauri::WebviewWindow,subject:String,operation:String)->Reply{
+    dispatch(window,Operation::TrialRetrySave(subject,operation)).await
+}
+pub async fn trial_start(window:tauri::WebviewWindow,subject:String,operation:String,input:String,spec:quickgen_desktop::image_trials::TrialSpec)->Reply{
+    dispatch(window,Operation::TrialStart(subject,operation,input,spec)).await
 }
 #[tauri::command]
 pub async fn recovery_export(window:tauri::WebviewWindow)->Reply{
@@ -489,6 +532,11 @@ pub async fn generation_test(window:tauri::WebviewWindow,action:String)->Reply{
  {let _=action;Err("diagnostic feature disabled".into())}
 }
 
+#[tauri::command]
+pub async fn confirm_cost_rule(window:tauri::WebviewWindow,rule:quickgen_desktop::image_cost_rules::ImageCostRule)->Reply {
+ if window.label()!="manager"{return Err("请在设置页核验".into())}
+ dispatch(window,Operation::ConfirmCost(rule)).await
+}
 #[tauri::command]
 pub async fn image_budget(window:tauri::WebviewWindow,limit_micros:Option<u64>)->Reply{
  if !matches!(window.label(),"main"|"manager"){return Err("main or manager only".into())}

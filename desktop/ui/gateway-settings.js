@@ -21,7 +21,6 @@ window.quickgenGatewaySettings={async mount(content,invoke,fail){
   }
  const bind=document.createElement('button');bind.type='button';bind.textContent='预设模型绑定';bind.onclick=()=>window.quickgenImageBindingSettings.mount(content,invoke,fail).catch(fail);list.append(bind);
  const storage=document.createElement('button');storage.type='button';storage.textContent='暂存空间';storage.onclick=()=>window.quickgenImageStorage.mount(content,invoke,fail).catch(fail);list.append(storage);
- const budget=document.createElement('button');budget.type='button';budget.textContent='调用额度';budget.onclick=()=>window.quickgenImageBudget.mount(content,invoke,fail).catch(fail);list.append(budget);
  }
  form.onsubmit=async event=>{
   event.preventDefault();const button=form.querySelector('[type=submit]');if(button.disabled)return;

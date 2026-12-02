@@ -330,7 +330,7 @@ fn receive(output:crate::image_protocol::ImageOutput)->Outcome{
   drop(worker);drop(host);let mut host=ResourceService::open(&root).unwrap();host.recover_mock_tasks().unwrap();let mut worker=ImageExecution::default();assert!(worker.start_next(&mut host).unwrap());assert!(worker.status().unwrap().save_failed);
   worker.retry_save(&mut host).unwrap();let deadline=Instant::now()+Duration::from_secs(5);while worker.busy(){worker.poll(&mut host).unwrap();assert!(Instant::now()<deadline);std::thread::sleep(Duration::from_millis(10));}server.join().unwrap();
   assert!(!crate::image_receipt::path(&root,&running).exists());finish_received_recovery(&mut host);
-  let done=host.task_snapshot().unwrap().remove(0);assert_eq!(done.state,TaskState::Succeeded);assert_eq!(done.attempt,1);assert_eq!(host.image_budget_status().unwrap().reserved_micros,1);
+  let done=host.task_snapshot().unwrap().remove(0);assert_eq!(done.state,TaskState::Succeeded);assert_eq!(done.attempt,1);assert_eq!(host.image_budget_status().unwrap().reserved_micros,0);
   let count:i64=host.store.connection.query_row("SELECT execution_count FROM attempts WHERE task_id=?1",[&running.id],|r|r.get(0)).unwrap();assert_eq!(count,1);assert_eq!(host.read(&input.resource.id).unwrap().1,bytes);
  }
  fn run_save_recovery(restart:bool,persistent:bool,disk_fault:bool){
@@ -360,10 +360,8 @@ fn receive(output:crate::image_protocol::ImageOutput)->Outcome{
   let preset=Preset{schema_version:1,id:"preset".into(),name:"fixture".into(),capability:binding.capability.reference.clone(),parameters:parameters.clone(),cover_resource_id:None};
   let config=serde_json::json!({"abilities":[{"id":preset.id,"name":preset.name,"prompt":"fixture edit","imageBinding":preset.capability,"imageParameters":{}}]});
   let submission=crate::tasks::MockSubmission{submission_id:"network-test".into(),batch_id:None,preset_id:"preset".into(),resource_id:input.resource.id.clone(),simulate_failure:false};
-  assert!(host.admit_board_submission(submission.clone(),&config).is_err());assert!(host.task_snapshot().unwrap().is_empty());
   host.establish_image_budget(1).unwrap();host.approve_image_cost(&binding.capability.reference,1,crate::image_budget::now_s().unwrap()+3600).unwrap();
   let task=host.admit_board_submission(submission.clone(),&config).unwrap();assert_eq!(host.admit_board_submission(submission.clone(),&config).unwrap(),task);
-  let mut second=submission;second.submission_id="queued-over-budget".into();let queued=host.admit_board_submission(second,&config).unwrap();
   let mut worker=ImageExecution::default();
   TEST_AVAILABLE_BYTES.with(|v|v.set(Some(0)));let no_disk=worker.start(&mut host,&task.id);TEST_AVAILABLE_BYTES.with(|v|v.set(None));
   assert!(no_disk.unwrap_err().contains("磁盘可用空间不足"));assert_eq!(host.image_budget_status().unwrap().reserved_micros,0);
@@ -428,7 +426,6 @@ fn receive(output:crate::image_protocol::ImageOutput)->Outcome{
   assert!(host.complete_image_archive(&archive_snapshot,Ok(&decoded)).is_err());
   finish_received_recovery(&mut host);
   assert_eq!(host.task_snapshot().unwrap().into_iter().find(|t|t.id==task.id).unwrap().state,TaskState::Succeeded);
-  assert!(worker.start_next(&mut host).unwrap());let rejected=host.task_snapshot().unwrap().into_iter().find(|t|t.id==queued.id).unwrap();assert_eq!(rejected.state,TaskState::Failed);assert!(!rejected.failure.unwrap().outcome_unknown);assert!(!worker.busy());
   drop(host);let mut host=ResourceService::open(&root).unwrap();host.recover_mock_tasks().unwrap();let done=host.finalize_mock(&task.id).unwrap();assert_eq!(done.state,TaskState::Succeeded);assert_eq!(host.read(&done.outputs[0].resource_id).unwrap().1,bytes);assert_eq!(host.finalize_mock(&task.id).unwrap(),done);
   assert!(!received_path(&root,&running).exists(),"successful save removes its received file");
   // Reproduce a crash/failed unlink after a durable commit, plus an unknown partial.
@@ -436,7 +433,7 @@ fn receive(output:crate::image_protocol::ImageOutput)->Outcome{
   let unknown=root.join("staging/image-received-unknown.partial");std::fs::write(&unknown,b"unassociated crash residue").unwrap();
   assert_eq!(host.reclaim_received_copies().unwrap(),1);assert!(!received_path(&root,&running).exists());assert!(unknown.exists());assert_eq!(host.reclaim_received_copies().unwrap(),0);
   assert_eq!(host.read(&input.resource.id).unwrap().1,bytes);assert_eq!(host.read(&done.outputs[0].resource_id).unwrap().1,bytes);
-  let count:i64=host.store.connection.query_row("SELECT execution_count FROM attempts WHERE task_id=?1",[&task.id],|r|r.get(0)).unwrap();assert_eq!(count,1);assert_eq!(host.image_budget_status().unwrap().reserved_micros,1);finished.send(()).unwrap();server.join().unwrap();
+  let count:i64=host.store.connection.query_row("SELECT execution_count FROM attempts WHERE task_id=?1",[&task.id],|r|r.get(0)).unwrap();assert_eq!(count,1);assert_eq!(host.image_budget_status().unwrap().reserved_micros,0);finished.send(()).unwrap();server.join().unwrap();
  }
  #[test]fn disk_budget_boundary_and_query_are_checked(){
   assert!(require_disk_room(DISK_HEADROOM+10,10).is_ok());assert!(require_disk_room(DISK_HEADROOM+9,10).is_err());assert!(require_disk_room(u64::MAX,u64::MAX).is_err());

@@ -4,6 +4,7 @@
     "board.css",
     "board.js",
     "board-image-layout.js",
+    "board-navigation.js",
     "board-motion.js",
     "board-panel-layout.js",
     "clipboard-intake.js",

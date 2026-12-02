@@ -15,5 +15,28 @@ window.quickgenImageBudget={async mount(content,invoke,fail,options={}){
   if(!Number.isSafeInteger(limitMicros)||limitMicros<=0||limitMicros>1000000000000){fail('额度须大于 0 且不超过 100 万元。');return;}
   busy=true;controls();try{const result=await invoke('image_budget',{limitMicros});if(alive)paint(result);}catch(error){if(alive)fail(error);}finally{if(alive){busy=false;controls();}}
  };
+ const section=document.createElement('fieldset'),legend=document.createElement('legend'),summary=document.createElement('p'),refresh=document.createElement('button'),confirm=document.createElement('button');
+ legend.textContent='模型单次费用';refresh.textContent='查看待核验建议';confirm.textContent='确认采用这份规则';
+ refresh.type=confirm.type='button';confirm.hidden=true;section.append(legend,summary,refresh,confirm);content.append(section);
+ let proposal=null;
+ async function readProposal(){
+  proposal=null;confirm.hidden=true;
+  try{
+   const suggestion=await invoke('codex_cost_proposal');if(!alive)return;
+   const rule=suggestion?.rule;
+   if(!rule){summary.textContent='请让已连接的 Codex 根据网关费率提交单次费用建议，再查看建议。';return;}
+   const s=rule.scope;
+   summary.style.whiteSpace='pre-line';
+   summary.textContent=['模型 '+suggestion.model,'连接 '+rule.capability.connection_id,'能力版本 '+rule.capability.revision,'单次预留 ¥'+yuan(rule.ceiling_micros),'依据：'+rule.evidence,'图片上限 '+s.max_input_width+' × '+s.max_input_height+' 像素、'+s.max_input_bytes+' 字节；提示词上限 '+s.max_prompt_bytes+' 字节','尺寸 '+(s.size||'模型默认')+'，质量 '+(s.quality||'模型默认'),'有效期至 '+new Date(rule.expires_at_s*1000).toLocaleString()].join('\n');
+   proposal=rule;confirm.hidden=false;
+  }catch(error){if(alive)fail(error);}
+ }
+ refresh.onclick=readProposal;confirm.onclick=async()=>{
+  if(!proposal||confirm.disabled)return;
+  confirm.disabled=refresh.disabled=true;
+  try{await invoke('confirm_cost_rule',{rule:proposal});if(alive){summary.textContent='已保存，可回到 Codex 重新发起试跑。';confirm.hidden=true;}}
+  catch(error){if(alive)fail(error);}finally{refresh.disabled=confirm.disabled=false;}
+ };
+ if(options.navigation)await readProposal();
  controls();try{const result=await invoke('image_budget',{});if(alive)paint(result);}catch(error){if(alive){status.textContent='额度读取失败，请返回后重试。';fail(error);}}
 }};

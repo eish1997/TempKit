@@ -6,7 +6,47 @@ use serde::{Serialize,Deserialize};
 #[derive(Clone,Serialize,Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ImageEditPolicy{pub model:String,pub sizes:Vec<String>,pub qualities:Vec<String>,pub response_format:Option<String>}
-pub struct EditBody{pub content_type:String,pub bytes:Vec<u8>}
+pub struct EditBody{pub protocol:ImageProtocol,pub content_type:String,pub bytes:Vec<u8>}
+#[derive(Clone,Copy,Default,PartialEq,Eq,Serialize,Deserialize)]
+#[serde(rename_all="snake_case")]
+pub enum ImageProtocol { #[default] OpenaiEdit, SeedreamSingle, GeminiImageChat }
+impl ImageProtocol {
+ pub fn for_model(model:&str)->Self {
+  match model {
+   "doubao-seedream-4-0-250828"|"seedream-4-0-250828"=>Self::SeedreamSingle,
+   "gemini-3.1-flash-image"|"gemini-3.1-flash-image-preview"|"gemini-3-pro-image"|"gemini-3-pro-image-preview"=>Self::GeminiImageChat,
+   _=>Self::OpenaiEdit,
+  }
+ }
+ pub fn is_legacy(&self)->bool { *self==Self::OpenaiEdit }
+ pub fn revision_prefix(self)->&'static [u8] {
+  match self {Self::OpenaiEdit=>b"openai-image-edit-v1\0",Self::SeedreamSingle=>b"seedream-single-v1\0",Self::GeminiImageChat=>b"gemini-image-chat-v1\0"}
+ }
+ pub fn build(self,policy:&ImageEditPolicy,parameters:&Parameters,mime:&str,image:&[u8],boundary:&str)->Result<EditBody,String>{
+  if self==Self::OpenaiEdit{return build_edit(policy,parameters,mime,image,boundary)}
+  let fields=edit_fields(policy,parameters)?;
+  if !policy.qualities.is_empty() || image.is_empty() || image.len() as u64>crate::resources::MAX_BYTES || !matches!(mime,"image/png"|"image/jpeg"|"image/webp"){
+   return Err("invalid image reference or quality".into())
+  }
+  if self==Self::GeminiImageChat {
+   if !policy.sizes.is_empty()||policy.response_format.is_some(){return Err("Gemini Chat uses the model's default image size and output format".into())}
+   let prompt=fields.iter().find(|(name,_)|*name=="prompt").ok_or("missing prompt")?.1;
+   let output_limit=if policy.model.starts_with("gemini-3-pro-image"){1280}else{2048};
+   let body=serde_json::json!({"model":policy.model,"n":1,"max_tokens":output_limit,"stream":false,"messages":[
+    {"role":"user","content":[{"type":"text","text":prompt},{"type":"image_url","image_url":{"url":format!("data:{mime};base64,{}",base64::engine::general_purpose::STANDARD.encode(image))}}]}
+   ]});
+   return Ok(EditBody{protocol:self,content_type:"application/json".into(),bytes:serde_json::to_vec(&body).map_err(|_|"invalid image chat request")?});
+  }
+  let mut body=serde_json::json!({
+   "image":format!("data:{mime};base64,{}",base64::engine::general_purpose::STANDARD.encode(image)),
+   "sequential_image_generation":"disabled","stream":false,"n":1
+  });
+  for (name,value) in fields {
+   if name!="n"{body[name]=value.into();}
+  }
+  Ok(EditBody{protocol:self,content_type:"application/json".into(),bytes:serde_json::to_vec(&body).map_err(|_|"invalid Seedream request")?})
+ }
+}
 pub enum ImageOutput{Inline(Vec<u8>),Remote(String)}
 fn scalar(value:&str)->bool{!value.is_empty()&&value.len()<=256&&!value.chars().any(char::is_control)}
 impl ImageEditPolicy{
@@ -38,7 +78,17 @@ pub fn build_edit(policy:&ImageEditPolicy,parameters:&Parameters,mime:&str,image
  for(key,value)in fields{body.extend_from_slice(format!("--{boundary}\r\nContent-Disposition: form-data; name=\"{key}\"\r\n\r\n{value}\r\n").as_bytes());}
  body.extend_from_slice(format!("--{boundary}\r\nContent-Disposition: form-data; name=\"image\"; filename=\"input.{extension}\"\r\nContent-Type: {mime}\r\n\r\n").as_bytes());
  body.extend_from_slice(image);body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
- Ok(EditBody{content_type:format!("multipart/form-data; boundary={boundary}"),bytes:body})
+ Ok(EditBody{protocol:ImageProtocol::OpenaiEdit,content_type:format!("multipart/form-data; boundary={boundary}"),bytes:body})
+}
+pub fn parse_chat_image(bytes:&[u8])->Result<ImageOutput,String>{
+ let value:serde_json::Value=serde_json::from_slice(bytes).map_err(|_|"invalid image chat response")?;
+ let choices=value["choices"].as_array().filter(|a|a.len()==1).ok_or("expected one image chat result")?;
+ let content=choices[0]["message"]["content"].as_str().ok_or("missing image chat content")?;
+ let mut images=content.split("![");images.next();
+ let image=images.next().and_then(|s|s.split_once("](")).and_then(|(_,s)|s.split_once(')')).map(|(url,_)|url).ok_or("image chat returned no image")?;
+ if images.next().is_some(){return Err("image chat returned multiple images".into())}
+ crate::gateway_discovery::image_download_url(image)?;
+ Ok(ImageOutput::Remote(image.into()))
 }
 /// Remote references are untrusted descriptors, not authorization to fetch.
 /// G2 must apply download origin/redirect/size rules before requesting any URL.

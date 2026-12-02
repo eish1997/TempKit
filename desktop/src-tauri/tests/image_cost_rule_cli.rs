@@ -37,15 +37,15 @@ fn ordinary_executable_installs_scoped_rule_without_spending_or_bypassing_lock()
  let db=rusqlite::Connection::open(store.join("metadata.sqlite")).unwrap();
  db.execute("INSERT INTO image_cost_approvals VALUES('legacy-fixture','c','image-edit',?1,1,?2)",rusqlite::params![binding.capability.reference.revision,rule.expires_at_s as i64]).unwrap();drop(db);
  let mut host=ResourceService::open(&store).unwrap();
- assert!(host.admit_board_submission(submission.clone(),&config).unwrap_err().contains("适用范围"));assert!(host.task_snapshot().unwrap().is_empty());drop(host);
+ let legacy_task=host.admit_board_submission(submission.clone(),&config).unwrap();drop(host);
  let result=install(exe,&root,&file);assert!(result.status.success(),"{}",String::from_utf8_lossy(&result.stderr));assert!(String::from_utf8_lossy(&result.stdout).contains("Installed image cost rule scoped-"));
  assert!(install(exe,&root,&file).status.success(),"same rule is idempotent");
  let invalid=root.join("invalid.json");std::fs::write(&invalid,b"{\"secret\":\"must-not-echo\"}").unwrap();let rejected=install(exe,&root,&invalid);assert!(!rejected.status.success());assert!(!String::from_utf8_lossy(&rejected.stderr).contains("must-not-echo"));
  std::fs::write(&invalid,vec![b' ';16385]).unwrap();assert!(!install(exe,&root,&invalid).status.success());
  let production=Command::new(exe).arg("--install-image-cost-rule").arg(&file).output().unwrap();assert!(!production.status.success());assert!(String::from_utf8_lossy(&production.stderr).contains("requires --isolated-data"));
- let mut host=ResourceService::open(&store).unwrap();assert_eq!(host.image_budget_status().unwrap().reserved_micros,0);assert!(host.task_snapshot().unwrap().is_empty());
- let mut missing=config.clone();missing["abilities"][0]["imageParameters"].as_object_mut().unwrap().remove("quality");assert!(host.admit_board_submission(submission.clone(),&missing).is_err());
- let task=host.admit_board_submission(submission,&config).unwrap();let dispatch=host.prepare_image_dispatch(&task.id).unwrap();assert_eq!(dispatch.task.state,TaskState::Running);assert_eq!(host.image_budget_status().unwrap().reserved_micros,1);assert!(host.prepare_image_dispatch(&task.id).is_err());assert_eq!(host.read(&input.resource.id).unwrap().1,bytes);
+ let mut host=ResourceService::open(&store).unwrap();assert_eq!(host.image_budget_status().unwrap().reserved_micros,0);assert_eq!(host.task_snapshot().unwrap(),vec![legacy_task]);
+ let mut missing=config.clone();missing["abilities"][0]["imageParameters"].as_object_mut().unwrap().remove("quality");let mut other=submission.clone();other.submission_id="default-quality".into();host.admit_board_submission(other,&missing).unwrap();
+ let task=host.admit_board_submission(submission,&config).unwrap();let dispatch=host.prepare_image_dispatch(&task.id).unwrap();assert_eq!(dispatch.task.state,TaskState::Running);assert_eq!(host.image_budget_status().unwrap().reserved_micros,0);assert!(host.prepare_image_dispatch(&task.id).is_err());assert_eq!(host.read(&input.resource.id).unwrap().1,bytes);
  // We only prepared bytes. No transport is started by this test or installer.
  println!("isolated fixture: {}",root.display());
 }

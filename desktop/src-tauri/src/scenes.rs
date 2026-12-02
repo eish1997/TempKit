@@ -54,6 +54,10 @@ impl ResourceService {
         let simulated=task.request.capability.connection_id=="internal-mock";let label=if simulated{"模拟结果"}else{"生成结果"};
         let name=scene["jobs"].as_array().and_then(|jobs|jobs.iter().find(|job|job["hostTaskId"].as_str()==Some(id)||job["submissionId"].as_str()==Some(&task.request.submission_id)))
             .map(|job|format!("{} · {}（{label}）",job["input"]["name"].as_str().unwrap_or("图片"),job["abilitySnapshot"]["name"].as_str().unwrap_or("能力"))).unwrap_or(label.into());
+        let name=if task.request.preset_id==crate::image_trials::TRIAL_SOURCE && task.request.submission_id.starts_with("trial-"){
+            let input=scene["items"].as_array().and_then(|rows|rows.iter().find(|row|task.request.inputs.iter().any(|i|row["resourceId"]==i.resource_id))).and_then(|r|r["name"].as_str()).unwrap_or("图片");
+            format!("{} · Codex 试跑 · {}",input,id.strip_prefix("task-").unwrap_or(id).chars().take(8).collect::<String>())
+        }else{name};
         let order=scene["nextId"].as_u64().unwrap_or(1);let now=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(|e|e.to_string())?.as_millis() as u64;
         scene["nextId"]=json!(order.checked_add(1).ok_or("scene item counter overflow")?);
         let items=scene["items"].as_array_mut().ok_or("missing items")?;
@@ -71,7 +75,7 @@ impl ResourceService {
         if let Some(background)=scene.get("boardBackground"){if !matches!(background.as_str(),Some("gray"|"white"|"black")){return Err("invalid board background".into())}}
         let mut refs=BTreeSet::new();let mut resources=BTreeMap::new();let mut items=vec![];
         for item in scene["items"].as_array().ok_or("missing scene items")? {
-            if let Some(scale)=item.get("displayScale"){let n=scale.as_f64().ok_or("invalid image display scale")?;if !n.is_finite()||!(0.2..=6.).contains(&n){return Err("invalid image display scale".into())}}
+            if let Some(scale)=item.get("displayScale"){let n=scale.as_f64().ok_or("invalid image display scale")?;if !n.is_finite()||!(0.05..=6.).contains(&n){return Err("invalid image display scale".into())}}
             if item.get("src").is_some(){return Err("inline scene image rejected".into())}
             let resource=item["resourceId"].as_str().ok_or("missing resource ID")?.to_string();refs.insert(resource.clone());
             items.push(Placement{id:item["id"].as_str().ok_or("missing item ID")?.into(),resource_id:resource,x:item["x"].as_f64().ok_or("missing x")?,y:item["y"].as_f64().ok_or("missing y")?});
@@ -124,5 +128,12 @@ fn write_scene(tx:&Transaction,expected:u64,scene:&Value,refs:&BTreeSet<String>)
   drop(service);let mut service=ResourceService::open(&root).unwrap();assert_eq!(service.place_task_output(0,&task.id,1,output,0.,0.).unwrap(),removed);
   let mut bad_scale=removed.clone();bad_scale["items"][0]["displayScale"]=json!(0);assert!(service.save_scene(3,bad_scale).is_err());let mut bad_color=removed.clone();bad_color["boardBackground"]=json!("invalid");assert!(service.save_scene(3,bad_color).is_err());
   let mut invalid=removed.clone();invalid["items"][0]["resourceId"]=json!("missing");assert!(service.save_scene(3,invalid).is_err());assert_eq!(service.scene_snapshot().unwrap().unwrap(),removed);
+  // UI permits 5–400%; retain older 600% image placements for recovery.
+  let mut resized=removed;let mut revision=3;
+  for (camera,image) in [(0.05,0.05),(4.0,4.0),(1.0,6.0)]{
+   resized["scale"]=json!(camera);resized["items"][0]["displayScale"]=json!(image);
+   resized=service.save_scene(revision,resized).unwrap();revision+=1;
+  }
+  drop(service);let service=ResourceService::open(&root).unwrap();assert_eq!(service.scene_snapshot().unwrap().unwrap(),resized);
  }
 }

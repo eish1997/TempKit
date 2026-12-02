@@ -1,9 +1,10 @@
 const assert=require('node:assert/strict'),vm=require('node:vm'),fs=require('node:fs');
 (async()=>{
  const button={},form={elements:{amount:{value:''}},querySelector:()=>button},status={},back={},calls=[],errors=[];
- const content={innerHTML:'',querySelector:s=>s==='form'?form:s==='#budget-status'?status:back};
+ const document=new (require('../node_modules/jsdom').JSDOM)('').window.document;
+ const content={append(){},innerHTML:'',querySelector:s=>s==='form'?form:s==='#budget-status'?status:back};
  let saved=null,readFailure=false;const invoke=async(name,args)=>{calls.push({name,args});assert.equal(name,'image_budget');if(readFailure)throw Error('isolated failure');if(args.limitMicros!==undefined){saved=args.limitMicros;}return {limit_micros:saved,reserved_micros:0};};
- const window={quickgenGatewaySettings:{mount:async()=>{}}};vm.runInNewContext(fs.readFileSync('desktop/ui/image-budget-settings.js','utf8'),{window});
+ const window={quickgenGatewaySettings:{mount:async()=>{}}};vm.runInNewContext(fs.readFileSync('desktop/ui/image-budget-settings.js','utf8'),{window,document});
  await window.quickgenImageBudget.mount(content,invoke,e=>errors.push(String(e)));
  assert.equal(calls.length,1);assert.equal(saved,null);assert.equal(button.disabled,false);assert.match(status.textContent,/尚未设置/);
  for(const bad of ['0','-1','1e2','0.0000001','NaN','1000000.000001']){form.elements.amount.value=bad;await form.onsubmit({preventDefault(){}});assert.equal(saved,null);}
