@@ -34,6 +34,51 @@ impl ResourceService {
         retain_scene(&tx,&refs)?;tx.commit().map_err(|e|e.to_string())?;Ok(scene)
     }
     pub fn save_scene(&mut self,expected:u64,mut scene:Value)->Result<Value,String>{
+        let current=self.scene_snapshot()?.ok_or("scene not initialized")?;
+        if current["revision"].as_u64()!=Some(expected){return Err("scene_version_conflict".into())}
+        // Only the placement command can introduce a snapshot. The board can
+        // move and delete existing instances without authority over their data.
+        let existing:BTreeMap<_,_>=current["presetNodes"].as_array().into_iter().flatten()
+            .map(|node|(node["id"].as_str(),&node["snapshot"])).collect();
+        for node in scene["presetNodes"].as_array().into_iter().flatten(){
+            if existing.get(&node["id"].as_str()).copied()!=Some(&node["snapshot"]){return Err("invalid preset snapshot".into())}
+        }
+        let keep_owners:BTreeSet<_>=["items","presetNodes"].into_iter().flat_map(|key|scene[key].as_array().into_iter().flatten())
+            .filter_map(|row|row["id"].as_str()).collect();
+        let deleted_owners:BTreeSet<_>=["items","presetNodes"].into_iter().flat_map(|key|current[key].as_array().into_iter().flatten())
+            .filter_map(|row|row["id"].as_str()).filter(|id|!keep_owners.contains(id)).collect();
+        if let Some(edges)=scene.get_mut("flowEdges").and_then(Value::as_array_mut){
+            edges.retain(|edge|!["from","to"].iter().any(|key|edge[*key]["owner"].as_str().is_some_and(|id|deleted_owners.contains(id))));
+        }
+        let retained:BTreeSet<_>=scene["presetNodes"].as_array().into_iter().flatten()
+            .filter_map(|node|node["id"].as_str()).collect();
+        let mut removed:BTreeSet<_>=current["removedPresetIds"].as_array().into_iter().flatten()
+            .filter_map(Value::as_str).collect();
+        removed.extend(existing.keys().flatten().copied().filter(|id|!retained.contains(id)));
+        scene.as_object_mut().ok_or("invalid scene")?.remove("removedPresetIds");
+        if !removed.is_empty(){scene["removedPresetIds"]=json!(removed);}
+        // Placement already committed the node. A later UI save can describe
+        // that exact scene when focus moves into its read-only detail panel.
+        if scene==current{return Ok(current);}
+        self.commit_scene(expected,scene)
+    }
+    pub fn replay_preset_placement(&self,expected:u64,id:&str)->Result<Option<Value>,String>{
+        let scene=self.scene_snapshot()?.ok_or("scene not initialized")?;
+        let existing=scene["presetNodes"].as_array().into_iter().flatten().any(|node|node["id"]==id);
+        let deleted=scene["removedPresetIds"].as_array().into_iter().flatten().any(|node|node==id);
+        if existing||deleted{return Ok(Some(scene))}
+        if scene["revision"].as_u64()!=Some(expected){return Err("scene_version_conflict".into())}
+        Ok(None)
+    }
+    pub fn place_preset_node(&mut self,expected:u64,node:Value)->Result<Value,String>{
+        if let Some(scene)=self.replay_preset_placement(expected,node["id"].as_str().ok_or("missing node ID")?)?{return Ok(scene)}
+        let mut scene=self.scene_snapshot()?.ok_or("scene not initialized")?;
+        if scene["revision"].as_u64()!=Some(expected){return Err("scene_version_conflict".into())}
+        if scene.get("presetNodes").is_none(){scene["presetNodes"]=json!([]);}
+        scene["presetNodes"].as_array_mut().ok_or("invalid preset nodes")?.push(node);
+        self.commit_scene(expected,scene)
+    }
+    fn commit_scene(&mut self,expected:u64,mut scene:Value)->Result<Value,String>{
         self.normalize_result_labels(&mut scene)?;
         if scene["revision"].as_u64()!=Some(expected){return Err("scene_version_conflict".into())}
         scene["revision"]=json!(expected.checked_add(1).ok_or("scene revision overflow")?);
@@ -80,6 +125,20 @@ impl ResourceService {
             let resource=item["resourceId"].as_str().ok_or("missing resource ID")?.to_string();refs.insert(resource.clone());
             items.push(Placement{id:item["id"].as_str().ok_or("missing item ID")?.into(),resource_id:resource,x:item["x"].as_f64().ok_or("missing x")?,y:item["y"].as_f64().ok_or("missing y")?});
         }
+        if let Some(nodes)=scene.get("presetNodes"){
+            let mut identities:BTreeSet<_>=items.iter().map(|item|item.id.as_str()).collect();
+            for node in nodes.as_array().ok_or("invalid preset nodes")? {
+                let id=node["id"].as_str().ok_or("missing preset node ID")?;
+                if id.is_empty()||id.len()>128||!identities.insert(id){return Err("invalid preset node ID".into())}
+                for axis in ["x","y"]{if !node[axis].as_f64().is_some_and(f64::is_finite){return Err("invalid preset position".into())}}
+                let snapshot=&node["snapshot"];
+                if let Some(cover)=snapshot["coverResourceId"].as_str(){refs.insert(cover.to_owned());}
+                for resource in snapshot["referenceResourceIds"].as_array().ok_or("missing preset references")?{
+                    refs.insert(resource.as_str().ok_or("invalid preset reference")?.to_owned());
+                }
+            }
+        }
+        validate_flow_edges(scene)?;
         for job in scene["jobs"].as_array().ok_or("missing scene jobs")? {
             if job["input"].get("src").is_some(){return Err("inline job image rejected".into())}
             if let Some(input)=job["input"]["resourceId"].as_str(){refs.insert(input.into());}
@@ -97,6 +156,60 @@ impl ResourceService {
         Ok(refs)
     }
 }
+#[derive(serde::Deserialize,PartialEq,Eq,PartialOrd,Ord)]
+#[serde(deny_unknown_fields)]
+struct Endpoint { owner:String, role:String }
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Edge { id:String, from:Endpoint, to:Endpoint }
+
+fn validate_flow_edges(scene:&Value)->Result<(),String>{
+    use crate::contracts::{ResourceKind,RoleSpec};
+    let Some(raw)=scene.get("flowEdges") else{return Ok(())};
+    let edges:Vec<Edge>=serde_json::from_value(raw.clone()).map_err(|_|"无效连线格式")?;
+    if edges.is_empty(){return Ok(())}
+    let mut ports=BTreeMap::new();
+    for item in scene["items"].as_array().into_iter().flatten(){
+        let owner=item["id"].as_str().ok_or("素材缺少标识")?;
+        ports.insert((owner,true,"image".to_owned()),RoleSpec{role:"image".into(),kinds:vec![ResourceKind::Image],min:0,max:u16::MAX});
+    }
+    for node in scene["presetNodes"].as_array().into_iter().flatten(){
+        let owner=node["id"].as_str().ok_or("预设节点缺少标识")?;
+        for (key,output) in [("inputs",false),("outputs",true)]{
+            let roles:Vec<RoleSpec>=serde_json::from_value(node["snapshot"][key].clone()).map_err(|_|"节点端口无效")?;
+            for spec in roles{ports.insert((owner,output,spec.role.clone()),spec);}
+        }
+    }
+    let mut ids=BTreeSet::new();
+    let mut pairs=BTreeSet::new();
+    let mut counts=BTreeMap::new();
+    let mut successors:BTreeMap<&str,Vec<&str>>=BTreeMap::new();
+    let mut incoming=BTreeMap::new();
+    for edge in &edges{
+        if edge.id.is_empty()||edge.id.len()>128||!ids.insert(&edge.id)||!pairs.insert((&edge.from,&edge.to)){return Err("连线重复或缺少标识".into())}
+        let output=ports.get(&(edge.from.owner.as_str(),true,edge.from.role.clone())).ok_or("输出端口已不存在")?;
+        let input=ports.get(&(edge.to.owner.as_str(),false,edge.to.role.clone())).ok_or("输入端口已不存在")?;
+        if !output.kinds.iter().any(|kind|input.kinds.contains(kind)){return Err("端口类型不匹配".into())}
+        let count=counts.entry(&edge.to).or_insert(0usize);
+        *count+=1;
+        if *count>usize::from(input.max){return Err("输入端口已满".into())}
+        successors.entry(&edge.from.owner).or_default().push(&edge.to.owner);
+        incoming.entry(edge.from.owner.as_str()).or_insert(0usize);
+        *incoming.entry(edge.to.owner.as_str()).or_default()+=1;
+    }
+    let mut ready:Vec<_>=incoming.iter().filter_map(|(&id,&count)|(count==0).then_some(id)).collect();
+    let mut visited=0;
+    while let Some(id)=ready.pop(){
+        visited+=1;
+        for next in successors.get(id).into_iter().flatten(){
+            let count=incoming.get_mut(next).expect("destination counted");
+            *count-=1;if *count==0{ready.push(next);}
+        }
+    }
+    if visited!=incoming.len(){return Err("连线会形成回路".into())}
+    Ok(())
+}
+
 pub(crate) fn retain_scene(tx:&Transaction,refs:&BTreeSet<String>)->Result<(),String>{
     tx.execute("DELETE FROM resource_refs WHERE owner_kind='scene' AND owner_id='main'",[]).map_err(|e|e.to_string())?;
     for id in refs {tx.execute("INSERT INTO resource_refs VALUES('scene','main',?1)",[id]).map_err(|e|e.to_string())?;}Ok(())
@@ -108,6 +221,67 @@ fn write_scene(tx:&Transaction,expected:u64,scene:&Value,refs:&BTreeSet<String>)
 #[cfg(test)]mod tests {
  use super::*;
  use crate::{contracts::Provenance,tasks::MockSubmission};
+ #[test]fn preset_references_rollback_replay_and_backup_reopen(){
+  let root=std::env::temp_dir().join(format!("tempkit-node-recovery-{}-{}",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+  let mut host=ResourceService::open(&root).unwrap();
+  let mut png=std::io::Cursor::new(Vec::new());
+  image::DynamicImage::new_rgb8(3,2).write_to(&mut png,image::ImageFormat::Png).unwrap();
+  let bytes=png.into_inner();
+  let image=host.import_bytes(bytes.clone(),"png","示例".into(),Provenance{task_id:None,parent_ids:vec![]}).unwrap().resource.id;
+  let empty=host.initialize_scene(json!({"version":1,"resourceSchemaVersion":1,"items":[],"jobs":[],"selection":[],"scale":1,"tx":0,"ty":0})).unwrap();
+  let (inputs,outputs)=crate::tasks::mock_image_ports();
+  let node=|id:&str|json!({"id":id,"x":3,"y":4,"snapshot":{"inputs":inputs,"outputs":outputs,"referenceResourceIds":[image,image],"coverResourceId":image}});
+  host.retain("preset_reference","old-version",&image).unwrap();
+  host.store.connection.execute_batch("CREATE TRIGGER fail_node_ref BEFORE INSERT ON resource_refs WHEN NEW.owner_kind='scene' BEGIN SELECT RAISE(ABORT,'scene reference write failed'); END").unwrap();
+  assert!(host.place_preset_node(0,node("A")).unwrap_err().contains("scene reference write failed"));
+  assert_eq!(host.scene_snapshot().unwrap().unwrap(),empty);
+  host.store.connection.execute_batch("DROP TRIGGER fail_node_ref").unwrap();
+  let first=host.place_preset_node(0,node("A")).unwrap();
+  assert_eq!(host.place_preset_node(0,node("A")).unwrap(),first);
+  let mut pair=host.place_preset_node(1,node("B")).unwrap();
+  pair["flowEdges"]=json!([{"id":"wire","from":{"owner":"A","role":"result"},"to":{"owner":"B","role":"source"}}]);
+  let linked=host.save_scene(2,pair).unwrap();
+  let historical=json!({"abilities":[{"versions":[null,{"referenceResourceId":image}]}]});
+  host.release_unused_preset_references(&historical).unwrap();
+  let count=|service:&ResourceService,kind:&str| service.store.connection.query_row("SELECT count(*) FROM resource_refs WHERE owner_kind=?1 AND resource_id=?2",rusqlite::params![kind,image],|r|r.get::<_,i64>(0)).unwrap();
+  assert_eq!(count(&host,"preset_reference"),1);
+  host.release_unused_preset_references(&json!({"abilities":[]})).unwrap();
+  assert_eq!(count(&host,"preset_reference"),0);
+  assert_eq!(count(&host,"scene"),1);
+  let bundle=host.export_recovery(json!({"abilities":[]})).unwrap();
+  let backup=ResourceService::open(std::path::Path::new(bundle["directory"].as_str().unwrap())).unwrap();
+  assert_eq!(backup.scene_snapshot().unwrap().unwrap(),linked);
+  assert_eq!(backup.read(&image).unwrap().1,bytes);
+  let mut remove=linked.clone();remove["presetNodes"].as_array_mut().unwrap().remove(0);remove["flowEdges"]=json!([]);
+  let remaining=host.save_scene(3,remove).unwrap();
+  assert_eq!(host.place_preset_node(4,node("A")).unwrap(),remaining);
+  assert!(host.save_scene(3,linked).is_err());assert!(host.retire(&image).is_err());
+  let mut remove=remaining;remove["presetNodes"]=json!([]);
+  let final_scene=host.save_scene(4,remove).unwrap();drop(host);
+  let mut host=ResourceService::open(&root).unwrap();
+  assert_eq!(host.place_preset_node(5,node("B")).unwrap(),final_scene);
+  assert_eq!(host.task_snapshot().unwrap().len(),0);
+  assert_eq!(count(&host,"scene"),0);host.retire(&image).unwrap();
+  assert_eq!(backup.read(&image).unwrap().1,bytes);
+ }
+ #[test]fn flow_edges_use_frozen_roles_and_reject_invalid_graphs(){
+  let (inputs,outputs)=crate::tasks::mock_image_ports();
+  let node=|id:&str|json!({"id":id,"snapshot":{"inputs":inputs,"outputs":outputs}});
+  let edge=|id:&str,owner:&str,role:&str,target:&str|json!({"id":id,"from":{"owner":owner,"role":role},"to":{"owner":target,"role":"source"}});
+  let first=edge("one","image","image","A");
+  let second=edge("two","A","result","B");
+  let mut scene=json!({"items":[{"id":"image"}],"presetNodes":[node("A"),node("B")],"flowEdges":[first,second]});
+  validate_flow_edges(&scene).unwrap();
+  for extra in [edge("three","image","image","B"),edge("three","A","reference","A"),edge("three","gone","result","A"),second.clone()]{
+   let mut invalid=scene.clone();invalid["flowEdges"].as_array_mut().unwrap().push(extra);
+   assert!(validate_flow_edges(&invalid).is_err());
+  }
+  scene["flowEdges"][0]=edge("one","B","result","A");
+  assert_eq!(validate_flow_edges(&scene).unwrap_err(),"连线会形成回路");
+  scene["flowEdges"][0]=first;
+  scene["presetNodes"][1]["snapshot"]["inputs"][0]["kinds"]=json!(["text"]);
+  assert_eq!(validate_flow_edges(&scene).unwrap_err(),"端口类型不匹配");
+ }
  #[test]fn concurrent_save_and_result_receipt_are_atomic_and_survive_restart(){
   let root=std::env::temp_dir().join(format!("quickgen-scenes-{}-{}",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
   let mut service=ResourceService::open(&root).unwrap();let mut bytes=std::io::Cursor::new(Vec::new());image::DynamicImage::new_rgb8(2,2).write_to(&mut bytes,image::ImageFormat::Png).unwrap();

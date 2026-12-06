@@ -1,0 +1,9 @@
+:is(.card-options,.preset-parameters) [role=group]{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(max-content,1fr);gap:3px;overflow-x:auto}
+:is(.card-options,.preset-parameters) [role=group]+[role=group]{margin-top:4px}
+:is(.card-options,.preset-parameters) button{min-width:0;min-height:28px;border:1px solid var(--border);border-radius:7px;background:var(--surface);color:var(--muted);font:600 12px/1.25 'Segoe UI',sans-serif;padding:3px;white-space:nowrap}
+:is(.card-options,.preset-parameters) button:disabled{opacity:.48;cursor:not-allowed}
+:is(.card-options,.preset-parameters) button:hover:enabled{background:var(--hover);color:var(--text)}
+:is(.card-options,.preset-parameters) button[aria-pressed=true],:is(.card-options,.preset-parameters) button[aria-pressed=true]:hover{background:var(--text);color:var(--bg);border-color:var(--text)}
+
+:is(.card-options,.preset-parameters) button svg{width:20px;height:20px;display:block;margin:auto;pointer-events:none}
+

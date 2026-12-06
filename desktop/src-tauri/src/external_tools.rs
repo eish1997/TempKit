@@ -103,14 +103,14 @@ fn install(root:&Path,expected:u64)->Result<ToolRecord,String>{
 }
 #[tauri::command]
 pub async fn tools_add_arke(window:tauri::WebviewWindow,expected_revision:u64)->Result<ToolRecord,String>{
-    if window.label()!="manager"{return Err("仅工具设置可以添加 Arke".into())}
+    if !matches!(window.label(),"manager"|"library"){return Err("仅工具设置可以添加 Arke".into())}
     let app=window.app_handle().clone();let root=crate::runtime_paths::data(&app)?;
     let result=tauri::async_runtime::spawn_blocking(move||install(&root,expected_revision)).await.map_err(|e|e.to_string())?;
     let _=app.emit("config-changed","toolRegistry");result
 }
 #[tauri::command]
 pub async fn tools_launch_arke(window:tauri::WebviewWindow)->Result<(),String>{
-    if !matches!(window.label(),"main"|"manager"){return Err("仅主面板或工具设置可以打开 Arke".into())}
+    if !matches!(window.label(),"main"|"manager"|"library"){return Err("仅主面板或工具设置可以打开 Arke".into())}
     let root=crate::runtime_paths::data(window.app_handle())?;
     tauri::async_runtime::spawn_blocking(move||{
         let _lock=OPERATION.try_lock().map_err(|_|"Arke 正在准备，请稍候")?;

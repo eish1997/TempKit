@@ -14,7 +14,7 @@ struct HoverTarget{id:String,rect:Rect}
 #[serde(rename_all="camelCase")]
 struct View{open:bool,#[serde(default)]board_open:bool,#[serde(default)]shortcuts_open:bool,passthrough:bool,pinned:bool,#[serde(default)]interacting:bool,rects:Vec<Rect>,#[serde(default)]ink_controls:Vec<Rect>,#[serde(default)]visuals:Vec<Rect>,#[serde(default)]hover_targets:Vec<HoverTarget>,panel:Rect}
 #[derive(Default)]
-struct State{view:Mutex<View>,bridge:Mutex<Option<tauri::ipc::Channel<Value>>>,display:Mutex<String>,manager_height:Mutex<f64>,cursor_space:Mutex<(i32,i32,f64)>,quit_requested:AtomicBool,recovery_request:Mutex<Option<(String,std::sync::mpsc::Sender<Result<Value,String>>)>>,recovery_result:Mutex<Option<Value>>,layer_busy:AtomicBool,layer_mode:Mutex<Option<u8>>}
+struct State{view:Mutex<View>,bridge:Mutex<Option<tauri::ipc::Channel<Value>>>,display:Mutex<String>,manager_height:Mutex<f64>,preset_draft_open:AtomicBool,cover_picker_open:AtomicBool,cursor_space:Mutex<(i32,i32,f64)>,quit_requested:AtomicBool,recovery_request:Mutex<Option<(String,std::sync::mpsc::Sender<Result<Value,String>>)>>,recovery_result:Mutex<Option<Value>>,layer_busy:AtomicBool,layer_mode:Mutex<Option<u8>>}
 fn layer_mode(view:&View)->u8{if !view.board_open{0}else if view.passthrough{2}else{1}}
 pub(crate) fn note_top_level(app:&tauri::AppHandle,requested:bool)->bool{app.try_state::<State>().and_then(|s|s.view.lock().ok().map(|v|layer_mode(&v)!=1&&requested)).unwrap_or(requested)}
 pub(crate) fn refresh_window_regions(app:&tauri::AppHandle)->Result<(),String>{
@@ -61,7 +61,7 @@ fn board_view(window:tauri::WebviewWindow,view:View)->Result<(),String>{
  let panel_visible=view.panel.width>0.&&view.panel.height>0.;
  *window.state::<State>().view.lock().map_err(|e|e.to_string())?=view;
  if !crate::resource_commands::drag_active()&&!window.is_visible().map_err(|e|e.to_string())?{window.show().map_err(|e|e.to_string())?;}
- if panel_visible{if previous.panel!=window.state::<State>().view.lock().map_err(|e|e.to_string())?.panel{position_manager(window.app_handle())?}}else if let Some(child)=window.app_handle().get_webview_window("manager"){child.hide().map_err(|e|e.to_string())?}refresh_window_regions(window.app_handle())?;let normal_board={let state=window.state::<State>();let view=state.view.lock().map_err(|e|e.to_string())?;view.board_open&&!view.passthrough};if (!previous.board_open||previous.passthrough)&&normal_board{window.set_focus().map_err(|e|e.to_string())?;refresh_window_regions(window.app_handle())?;}Ok(())
+ if panel_visible{if previous.panel!=window.state::<State>().view.lock().map_err(|e|e.to_string())?.panel{position_manager(window.app_handle())?}}else if !window.state::<State>().preset_draft_open.load(Ordering::SeqCst)&&!window.state::<State>().cover_picker_open.load(Ordering::SeqCst){if let Some(child)=window.app_handle().get_webview_window("manager"){child.hide().map_err(|e|e.to_string())?}}refresh_window_regions(window.app_handle())?;let normal_board={let state=window.state::<State>();let view=state.view.lock().map_err(|e|e.to_string())?;view.board_open&&!view.passthrough};if (!previous.board_open||previous.passthrough)&&normal_board{window.set_focus().map_err(|e|e.to_string())?;refresh_window_regions(window.app_handle())?;}Ok(())
 }
 #[tauri::command]
 fn board_diagnostic()->String{diagnostic_mode().to_string()}
@@ -154,7 +154,24 @@ fn board_recovery_open(window:tauri::WebviewWindow,directory:String)->Result<(),
  std::process::Command::new("explorer.exe").arg(path).spawn().map_err(|e|e.to_string())?;Ok(())
 }
 #[tauri::command]
-fn board_group_focused(app:tauri::AppHandle)->bool{app.webview_windows().iter().any(|(label,w)|(label=="main"||label=="manager"||label.starts_with("note-")||label.starts_with("ink-"))&&w.is_focused().unwrap_or(false))}
+fn set_preset_draft_open(window:tauri::WebviewWindow,open:bool)->Result<(),String>{
+ if window.label()=="library"{return Ok(())}
+ if window.label()!="manager"{return Err("manager only".into())}
+ window.state::<State>().preset_draft_open.store(open,Ordering::SeqCst);Ok(())
+}
+#[tauri::command]
+fn set_cover_picker_open(window:tauri::WebviewWindow,open:bool)->Result<(),String>{
+ if window.label()=="library"{if !open{window.set_focus().map_err(|e|e.to_string())?;}return Ok(())}
+ if window.label()!="manager"{return Err("仅预设管理窗口可操作封面选择器".into())}
+ let was_open=window.state::<State>().cover_picker_open.swap(open,Ordering::SeqCst);
+ if open||was_open{
+  if !window.is_visible().map_err(|e|e.to_string())?{window.show().map_err(|e|e.to_string())?;}
+  if !open{window.set_focus().map_err(|e|e.to_string())?;}
+ }
+ Ok(())
+}
+#[tauri::command]
+fn board_group_focused(app:tauri::AppHandle)->bool{app.state::<State>().cover_picker_open.load(Ordering::SeqCst)||app.webview_windows().iter().any(|(label,w)|(label=="main"||label=="manager"||label.starts_with("note-")||label.starts_with("ink-"))&&w.is_focused().unwrap_or(false))}
 #[tauri::command]
 async fn manager_recovery_request(window:tauri::WebviewWindow,request_id:String)->Result<Value,String>{
  if window.label()!="manager"||request_id.is_empty()||request_id.len()>128{return Err("invalid recovery request".into())}
@@ -188,6 +205,7 @@ fn manager_recovery_status(window:tauri::WebviewWindow)->Result<Value,String>{
 }
 #[tauri::command]
 fn manager_page_size(window:tauri::WebviewWindow,compact:bool)->Result<(),String>{
+ if window.label()=="library"{return Ok(())}
  if window.label()!="manager"{return Err("manager only".into())}
  crate::shortcuts::release_capture(window.app_handle());
  *window.state::<State>().manager_height.lock().map_err(|e|e.to_string())?=if compact{344.}else{440.};position_manager(window.app_handle())
@@ -196,19 +214,51 @@ fn position_manager(app:&tauri::AppHandle)->Result<(),String>{
  let Some(child)=app.get_webview_window("manager")else{return Ok(())};let main=app.get_webview_window("main").ok_or("No main")?;let scale=main.scale_factor().map_err(|e|e.to_string())?;let origin=main.inner_position().map_err(|e|e.to_string())?;let size=main.inner_size().map_err(|e|e.to_string())?;let panel=app.state::<State>().view.lock().map_err(|e|e.to_string())?.panel;
  if panel.width<=0.||panel.height<=0.{return Ok(())}
  let desired=*app.state::<State>().manager_height.lock().map_err(|e|e.to_string())?;
- let placed=crate::geometry::adjacent(crate::geometry::Rect{x:0.,y:0.,width:size.width as f64/scale,height:size.height as f64/scale},crate::geometry::Rect{x:panel.x,y:panel.y,width:panel.width,height:panel.height},if desired>=440.{360.}else{308.},if desired>0.{desired}else{344.});
+ let settings=child.url().map_err(|e|e.to_string())?.query_pairs().any(|(k,v)|k=="mode"&&v=="settings");
+ let placed=crate::geometry::adjacent(crate::geometry::Rect{x:0.,y:0.,width:size.width as f64/scale,height:size.height as f64/scale},crate::geometry::Rect{x:panel.x,y:panel.y,width:panel.width,height:panel.height},if settings{520.}else if desired>=440.{360.}else{308.},if desired>0.{desired}else{344.});
  child.set_size(tauri::LogicalSize::new(placed.width,placed.height)).map_err(|e|e.to_string())?;child.set_position(tauri::PhysicalPosition::new(origin.x+(placed.x*scale) as i32,origin.y+(placed.y*scale) as i32)).map_err(|e|e.to_string())?;
  unsafe{let region=CreateRoundRectRgn(0,0,(placed.width*scale).round() as i32+1,(placed.height*scale).round() as i32+1,(12.*scale).round() as i32,(12.*scale).round() as i32);if region.0.is_null(){return Err("Cannot create utility region".into())}if SetWindowRgn(child.hwnd().map_err(|e|e.to_string())?,Some(region),true)==0{let _=DeleteObject(HGDIOBJ(region.0));return Err("Cannot shape utility panel".into())}}Ok(())
 }
 #[tauri::command]
-fn close_manager(app:tauri::AppHandle)->Result<(),String>{if let Some(w)=app.get_webview_window("manager"){w.hide().map_err(|e|e.to_string())?}if let Some(w)=app.get_webview_window("main"){let _=w.set_focus();}Ok(())}
+fn close_manager(app:tauri::AppHandle,window:tauri::WebviewWindow)->Result<(),String>{if window.label()=="library"{return window.hide().map_err(|e|e.to_string())}app.state::<State>().cover_picker_open.store(false,Ordering::SeqCst);if let Some(w)=app.get_webview_window("manager"){w.hide().map_err(|e|e.to_string())?}if let Some(w)=app.get_webview_window("main"){let _=w.set_focus();}Ok(())}
 #[tauri::command]
 fn show_manager(app:tauri::AppHandle)->Result<(),String>{position_manager(&app)?;let w=app.get_webview_window("manager").ok_or("No manager")?;w.show().map_err(|e|e.to_string())?;w.set_focus().map_err(|e|e.to_string())}
 #[tauri::command]
+fn library_drag_position(window:tauri::WebviewWindow)->Result<Option<(i32,i32)>,String>{
+ use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState,VK_LBUTTON,VK_ESCAPE};
+ if window.label()!="library"{return Err("仅资产库可检测拖放".into())}
+ if unsafe{GetAsyncKeyState(i32::from(VK_LBUTTON.0))}>=0 || unsafe{GetAsyncKeyState(i32::from(VK_ESCAPE.0))}<0{return Ok(None)}
+ let origin=window.inner_position().map_err(|e|e.to_string())?;
+ let size=window.inner_size().map_err(|e|e.to_string())?;
+ let mut cursor=POINT::default();unsafe{GetCursorPos(&mut cursor)}.map_err(|e|e.to_string())?;
+ let (x,y)=(cursor.x-origin.x,cursor.y-origin.y);
+ Ok((x<0||y<0||x>=size.width as i32||y>=size.height as i32).then_some((x,y)))
+}
+#[tauri::command]
+fn library_place_preset(window:tauri::WebviewWindow,preset:String,x:f64,y:f64)->Result<(),String>{
+ if window.label()!="library" || preset.is_empty() || !x.is_finite() || !y.is_finite(){return Err("无效的资产库拖放".into())}
+ let board=window.app_handle().get_webview_window("main").ok_or("画板尚未就绪")?;
+ let source=window.inner_position().map_err(|e|e.to_string())?;
+ let origin=board.inner_position().map_err(|e|e.to_string())?;
+ let state=window.state::<State>();
+ let bridge=state.bridge.lock().map_err(|e|e.to_string())?;
+ bridge.as_ref().ok_or("画板尚未就绪")?.send(json!({"type":"library-place-preset","preset":preset,"x":source.x as f64-origin.x as f64+x,"y":source.y as f64-origin.y as f64+y})).map_err(|e|e.to_string())
+}
+#[tauri::command]
 async fn open_manager(app:tauri::AppHandle,mode:String,preset_id:Option<String>)->Result<(),String>{
- if !["add","library","gateway","settings","binding"].contains(&mode.as_str()){return Err("Invalid mode".into())}
+ if mode=="library"{
+  let w=if let Some(w)=app.get_webview_window("library"){w}else{
+   let builder=tauri::WebviewWindowBuilder::new(&app,"library",tauri::WebviewUrl::App("manager.html?mode=library".into())).title("TempKit · 资产库").decorations(false).inner_size(880.,600.).min_inner_size(540.,360.).resizable(true).center();
+   let builder=if let Some(root)=crate::runtime_paths::isolated(){builder.data_directory(root.join("webview"))}else{builder};
+   builder.build().map_err(|e|e.to_string())?
+  };
+  w.unminimize().map_err(|e|e.to_string())?;w.show().map_err(|e|e.to_string())?;return w.set_focus().map_err(|e|e.to_string())
+ }
+ if app.state::<State>().preset_draft_open.load(Ordering::SeqCst){if let Some(w)=app.get_webview_window("manager"){w.show().map_err(|e|e.to_string())?;return w.set_focus().map_err(|e|e.to_string())}}
+ app.state::<State>().cover_picker_open.store(false,Ordering::SeqCst);
+ if !["add","gateway","settings","binding"].contains(&mode.as_str()){return Err("Invalid mode".into())}
  let suffix=if mode=="binding"{let id=preset_id.as_deref().filter(|id|!id.is_empty()&&id.len()<=256).ok_or("preset ID required")?;format!("&presetId={}",url::form_urlencoded::byte_serialize(id.as_bytes()).collect::<String>())}else{String::new()};
- *app.state::<State>().manager_height.lock().map_err(|e|e.to_string())?=if mode=="add"{312.}else if mode=="library"{344.}else{440.};
+ *app.state::<State>().manager_height.lock().map_err(|e|e.to_string())?=if mode=="add"{368.}else{440.};
  if let Some(w)=app.get_webview_window("manager"){w.hide().map_err(|e|e.to_string())?;let url=w.url().map_err(|e|e.to_string())?.join(&format!("manager.html?mode={mode}{suffix}")).map_err(|e|e.to_string())?;w.navigate(url).map_err(|e|e.to_string())?;}
  else{let builder=tauri::WebviewWindowBuilder::new(&app,"manager",tauri::WebviewUrl::App(format!("manager.html?mode={mode}{suffix}").into())).title("TempKit · 能力管理");let builder=if let Some(root)=crate::runtime_paths::isolated(){builder.data_directory(root.join("webview"))}else{builder};builder.inner_size(308.,344.).decorations(false).transparent(true).shadow(false).resizable(false).always_on_top(true).skip_taskbar(true).visible(false).build().map_err(|e|e.to_string())?;}
  position_manager(&app)
@@ -264,12 +314,14 @@ pub fn run(){let context=tauri::tauri_build_context!();let stop=Arc::new(AtomicB
  tick+=1;if tick%6==0&&tick<60&&handle.state::<crate::tool_windows::Runtime>().ink_generation()!=0{crate::ink_windows::queue_region_refresh(&handle);}if tick>=60{tick=0;let h=handle.clone();let queued=std::time::Instant::now();let _=handle.run_on_main_thread(move||{diagnostic_record(json!({"nativeQueueMs":queued.elapsed().as_secs_f64()*1000.}));if let Err(e)=display(&h){send(&h,json!({"type":"error","message":e}));}if let Err(e)=crate::ink_windows::refresh(&h){crate::ink_windows::emergency_stop(&h);send(&h,json!({"type":"error","message":e}));}});}
  std::thread::sleep(std::time::Duration::from_millis(16));}
  });rx.recv().map_err(|e|e.to_string())??;Ok(())
- }).on_window_event(|window,event|{if (window.label().starts_with("qgtool-") || window.label().starts_with("ink-qgtool-")) && matches!(event,tauri::WindowEvent::Destroyed){let _=window.state::<crate::tool_windows::Runtime>().revoke(window.label());}if window.label().starts_with("ink-"){if let tauri::WindowEvent::CloseRequested{api,..}=event{api.prevent_close();crate::ink_windows::emergency_stop(window.app_handle());return;}if matches!(event,tauri::WindowEvent::Destroyed){crate::ink_windows::forget_window(window.app_handle(),window.label());}}if !window.label().starts_with("ink-")&&matches!(event,tauri::WindowEvent::Moved(_)|tauri::WindowEvent::Resized(_)|tauri::WindowEvent::ScaleFactorChanged{..}|tauri::WindowEvent::Focused(_)){if let Err(error)=refresh_window_regions(window.app_handle()){crate::ink_windows::emergency_stop(window.app_handle());send(window.app_handle(),json!({"type":"error","message":error}));}}if matches!(event,tauri::WindowEvent::Focused(false)){send(window.app_handle(),json!({"type":"group-blur"}));}if window.label()!="main"{return}if let tauri::WindowEvent::CloseRequested{api,..}=event{api.prevent_close();request_quit(window.app_handle());return}if let tauri::WindowEvent::DragDrop(event)=event{let payload=match event{tauri::DragDropEvent::Enter{paths,position}=>json!({"type":"enter","paths":paths,"position":position}),tauri::DragDropEvent::Over{position}=>json!({"type":"over","position":position}),tauri::DragDropEvent::Drop{paths,position}=>json!({"type":"drop","paths":paths,"position":position}),tauri::DragDropEvent::Leave=>json!({"type":"leave"}),_=>return};send(window.app_handle(),payload);}})
+ }).on_window_event(|window,event|{if window.label()=="library"{if let tauri::WindowEvent::CloseRequested{api,..}=event{api.prevent_close();let _=window.hide();return;}}if (window.label().starts_with("qgtool-") || window.label().starts_with("ink-qgtool-")) && matches!(event,tauri::WindowEvent::Destroyed){let _=window.state::<crate::tool_windows::Runtime>().revoke(window.label());}if window.label().starts_with("ink-"){if let tauri::WindowEvent::CloseRequested{api,..}=event{api.prevent_close();crate::ink_windows::emergency_stop(window.app_handle());return;}if matches!(event,tauri::WindowEvent::Destroyed){crate::ink_windows::forget_window(window.app_handle(),window.label());}}if !window.label().starts_with("ink-")&&matches!(event,tauri::WindowEvent::Moved(_)|tauri::WindowEvent::Resized(_)|tauri::WindowEvent::ScaleFactorChanged{..}|tauri::WindowEvent::Focused(_)){if let Err(error)=refresh_window_regions(window.app_handle()){crate::ink_windows::emergency_stop(window.app_handle());send(window.app_handle(),json!({"type":"error","message":error}));}}if matches!(event,tauri::WindowEvent::Focused(false)){send(window.app_handle(),json!({"type":"group-blur","window":window.label()}));}if window.label()!="main"{return}if let tauri::WindowEvent::CloseRequested{api,..}=event{api.prevent_close();request_quit(window.app_handle());return}if let tauri::WindowEvent::DragDrop(event)=event{let payload=match event{tauri::DragDropEvent::Enter{paths,position}=>json!({"type":"enter","paths":paths,"position":position}),tauri::DragDropEvent::Over{position}=>json!({"type":"over","position":position}),tauri::DragDropEvent::Drop{paths,position}=>json!({"type":"drop","paths":paths,"position":position}),tauri::DragDropEvent::Leave=>json!({"type":"leave"}),_=>return};send(window.app_handle(),payload);}})
  .invoke_handler(crate::tool_windows::restricted(tauri::generate_handler![crate::tool_windows::tools_panel_styles,
   crate::tool_install::tools_uninstall,
   crate::online_tools::tools_refresh_catalog,
   crate::online_tools::tools_download_install,
   crate::tool_registry::tools_order,
+  crate::bookmarks::tools_add_bookmarks,
+  crate::bookmarks::tools_launch_bookmarks,
   crate::external_tools::tools_add_arke,
   crate::external_tools::tools_launch_arke,
   crate::tool_windows::tools_flush,
@@ -313,6 +365,8 @@ pub fn run(){let context=tauri::tauri_build_context!();let stop=Arc::new(AtomicB
   crate::resource_commands::gateway_revoke,
   crate::resource_commands::gateway_rotate,
   crate::resource_commands::resource_copy_image,
+  crate::resource_commands::preset_external_target,
+  crate::resource_commands::preset_drag_out,
   crate::resource_commands::resource_drag_out,
   crate::note_windows::notes_rehome,
   crate::note_windows::note_drag,
@@ -339,7 +393,13 @@ pub fn run(){let context=tauri::tauri_build_context!();let stop=Arc::new(AtomicB
   crate::resource_commands::storage_status,
   crate::resource_commands::migration_activate,
   crate::resource_commands::resource_import,
+  crate::resource_commands::preset_model_choices,
+  crate::resource_commands::preset_edit,
+  crate::resource_commands::preset_reference_preview,
+  crate::resource_commands::add_reference_preset,
   crate::resource_commands::scene_snapshot,
+  crate::resource_commands::node_reference_preview,
+  crate::resource_commands::scene_place_preset,
   crate::resource_commands::scene_save,
   crate::resource_commands::scene_place_output,
   crate::resource_commands::task_feed,
@@ -364,10 +424,18 @@ pub fn run(){let context=tauri::tauri_build_context!();let stop=Arc::new(AtomicB
   board_recovery_open,
   board_drag_exports_open,
   board_group_focused,
+  set_cover_picker_open,
+  set_preset_draft_open,
   crate::resource_commands::read_image,
   storage::load_config,
+  crate::asset_library::asset_directory,
+  crate::asset_library::asset_double_click_ms,
+  storage::asset_edit_tag,
   storage::save_config,
   storage::add_ability,
+  storage::update_panel_card,
+  library_drag_position,
+  library_place_preset,
   open_manager,
   show_manager,
   close_manager,

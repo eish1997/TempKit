@@ -35,15 +35,16 @@ impl Package {
 }
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Catalog { schema: u32, repository: String, sequence: u64, pub packages: Vec<Package> }
+pub(crate) struct Catalog { schema: u32, repository: String, sequence: u64, pub packages: Vec<Package>, #[serde(default)] pub native_packages: Vec<crate::native_packages::NativePackage> }
 
 fn hash(bytes:&[u8])->String {format!("{:x}",Sha256::digest(bytes))}
 fn stable_version(value:&str)->bool {semver::Version::parse(value).is_ok_and(|v|v.pre.is_empty()&&v.build.is_empty())}
-fn trusted_url(value:&str)->bool {
+fn trusted_url(value:&str)->bool { trusted_asset(value,".qgtool") }
+fn trusted_asset(value:&str,extension:&str)->bool {
     let Ok(url)=url::Url::parse(value) else{return false};
     url.scheme()=="https" && url.host_str()==Some("github.com") && url.username().is_empty() && url.password().is_none() &&
     url.port().is_none() && url.query().is_none() && url.fragment().is_none() &&
-    url.path().starts_with("/eish1997/TempKit-Tools/releases/download/") && url.path().ends_with(".qgtool") &&
+    url.path().starts_with("/eish1997/TempKit-Tools/releases/download/") && url.path().ends_with(extension) &&
     url.path().bytes().all(|c|c.is_ascii_alphanumeric() || b"/-_.".contains(&c)) && !url.path().contains("..")
 }
 pub(crate) fn verify_catalog(bytes:&[u8])->Result<Catalog,String>{
@@ -59,13 +60,21 @@ pub(crate) fn verify_catalog(bytes:&[u8])->Result<Catalog,String>{
     validate_catalog(&catalog)?;Ok(catalog)
 }
 fn validate_catalog(catalog:&Catalog)->Result<(),String>{
-    if catalog.schema!=1 || catalog.repository!="eish1997/TempKit-Tools" || catalog.sequence==0 || catalog.packages.len()>32 {return Err("不支持此工具目录".into())}
+    if !matches!(catalog.schema,1|2) || catalog.repository!="eish1997/TempKit-Tools" || catalog.sequence==0 || catalog.packages.len()+catalog.native_packages.len()>32 || catalog.schema==1 && !catalog.native_packages.is_empty() {return Err("不支持此工具目录".into())}
     let mut ids=std::collections::HashSet::new();
     for p in &catalog.packages {
-        if !ids.insert(p.approved.id) || p.approved.id==ToolId::Arke || !stable_version(&p.approved.version) || !stable_version(&p.min_host_version) ||
+        if !ids.insert(p.approved.id) || matches!(p.approved.id,ToolId::Arke|ToolId::Bookmarks) || !stable_version(&p.approved.version) || !stable_version(&p.min_host_version) ||
             !trusted_url(&p.url) || p.bytes==0 || p.bytes>MAX_PACKAGE || p.description.chars().count()>240 ||
             p.approved.sha256.len()!=64 || !p.approved.sha256.bytes().all(|b|b.is_ascii_digit()||(b'a'..=b'f').contains(&b)) {
             return Err("工具目录条目无效".into())
+        }
+    }
+    for p in &catalog.native_packages{
+        let valid_hash=|s:&str|s.len()==64 && s.bytes().all(|c|c.is_ascii_digit() || (b'a'..=b'f').contains(&c));
+        if !ids.insert(p.id) || p.entry().is_err() || !stable_version(&p.version) || !stable_version(&p.min_host_version)
+            || !trusted_asset(&p.url,".zip") || !valid_hash(&p.sha256) || !valid_hash(&p.manifest_sha256)
+            || p.bytes==0 || p.bytes>crate::native_packages::LIMIT || p.description.chars().count()>240 {
+            return Err("原生工具目录条目无效".into())
         }
     }
     Ok(())
@@ -90,7 +99,9 @@ pub(crate) fn snapshot(root:&Path)->Value {
     match cached(root){
         Ok(Some((_,c)))=>json!({"available":true,"sequence":c.sequence,"progress":progress,"entries":c.packages.iter().map(|p|json!({
             "id":p.approved.id,"version":p.approved.version,"sha256":p.approved.sha256,"bytes":p.bytes,"description":p.description,
-            "compatible":p.compatible(),"minHostVersion":p.min_host_version})).collect::<Vec<_>>()}),
+            "compatible":p.compatible(),"minHostVersion":p.min_host_version})).chain(c.native_packages.iter().map(|p|json!({
+                "id":p.id,"version":p.version,"sha256":p.sha256,"bytes":p.bytes,"description":p.description,
+                "compatible":p.compatible(),"minHostVersion":p.min_host_version}))).collect::<Vec<_>>()}),
         Ok(None)=>json!({"available":false,"entries":[],"progress":progress}),
         Err(e)=>json!({"available":false,"entries":[],"error":e,"progress":progress}),
     }
@@ -125,7 +136,7 @@ fn fetch(url:&str,limit:usize,id:Option<ToolId>)->Result<Vec<u8>,String>{
     struct Handle(*mut std::ffi::c_void);
     impl Handle {fn new(p:*mut std::ffi::c_void)->Result<Self,String>{if p.is_null(){Err("无法连接官方工具库，请重试".into())}else{Ok(Self(p))}}}
     impl Drop for Handle {fn drop(&mut self){unsafe{let _=WinHttpCloseHandle(self.0);}}}
-    if url!=CATALOG_URL && !trusted_url(url){return Err("不允许此下载来源".into())}
+    if url!=CATALOG_URL && !trusted_url(url) && !trusted_asset(url,".zip"){return Err("不允许此下载来源".into())}
     let url=url::Url::parse(url).map_err(|_|"下载地址无效")?;
     unsafe {
         let s=Handle::new(WinHttpOpen(w!("TempKit OfficialTools"),WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,PCWSTR::null(),PCWSTR::null(),0))?;
@@ -140,7 +151,7 @@ fn fetch(url:&str,limit:usize,id:Option<ToolId>)->Result<Vec<u8>,String>{
         if status!=200{return Err(format!("工具库返回 HTTP {status}，请稍后重试"))}
         let mut bytes=Vec::new();let mut buf=[0u8;32768];let start=std::time::Instant::now();
         loop {
-            if start.elapsed().as_secs()>90{return Err("工具下载超时，请重试".into())}
+            if start.elapsed().as_secs()>if limit>MAX_PACKAGE {900}else{90}{return Err("工具下载超时，请重试".into())}
             let mut n=0;WinHttpReadData(r.0,buf.as_mut_ptr().cast(),buf.len() as u32,&mut n).map_err(|_|"工具下载中断，请重试")?;
             if n==0{break}if bytes.len()+n as usize>limit{return Err("下载文件超出大小限制".into())}
             bytes.extend_from_slice(&buf[..n as usize]);report(id,if id.is_some(){"downloading"}else{"checking"},bytes.len(),None);
@@ -149,19 +160,21 @@ fn fetch(url:&str,limit:usize,id:Option<ToolId>)->Result<Vec<u8>,String>{
 }
 #[tauri::command]
 pub async fn tools_refresh_catalog(window:tauri::WebviewWindow)->Result<(),String>{
-    if window.label()!="manager"{return Err("仅工具设置可以检查更新".into())}
+    if !matches!(window.label(),"manager"|"library"){return Err("仅工具设置可以检查更新".into())}
     let app=window.app_handle().clone();let root=crate::runtime_paths::data(&app)?;
     tauri::async_runtime::spawn_blocking(move||{
         let _guard=OPERATION.try_lock().map_err(|_|"正在处理工具请求，请稍候")?;
         if crate::board::is_quitting(&app){return Err("正在保存退出，请稍后重试".into())}
         report(None,"checking",0,None);
-        let result=fetch(CATALOG_URL,MAX_CATALOG,None).and_then(|b|cache_catalog(&root,&b));
+        let trial=crate::runtime_paths::isolated().and_then(|_|std::env::var_os("TEMPKIT_TRIAL_SIGNED_TOOL_CATALOG"));
+        let source=match trial{Some(path)=>read_bounded(Path::new(&path),MAX_CATALOG),None=>fetch(CATALOG_URL,MAX_CATALOG,None)};
+        let result=source.and_then(|b|cache_catalog(&root,&b));
         match &result{Ok(_)=>report(None,"ready",0,None),Err(e)=>report(None,"error",0,Some(e))}result
     }).await.map_err(|e|e.to_string())?
 }
 #[tauri::command]
 pub async fn tools_download_install(window:tauri::WebviewWindow,id:ToolId,sha256:String,expected_revision:u64)->Result<crate::tool_registry::ToolRecord,String>{
-    if window.label()!="manager"{return Err("仅工具设置可以安装在线工具".into())}
+    if !matches!(window.label(),"manager"|"library"){return Err("仅工具设置可以安装在线工具".into())}
     let app=window.app_handle().clone();let root=crate::runtime_paths::data(&app)?;
     let work_app=app.clone();
     let result=tauri::async_runtime::spawn_blocking(move||{
@@ -170,6 +183,15 @@ pub async fn tools_download_install(window:tauri::WebviewWindow,id:ToolId,sha256
         report(Some(id),"downloading",0,None);
         let result=(||{
             let (authorization,catalog)=cached(&root)?.ok_or("请先检查在线工具目录")?;
+            if let Some(p)=catalog.native_packages.iter().find(|p|p.id==id&&p.sha256==sha256){
+                if !p.compatible(){return Err("请先更新 TempKit，再安装此工具版本".into())}
+                let current=crate::storage::tool_record_dir(&root,id)?;
+                if current.revision!=expected_revision || current.enabled || current.removal_pending{return Err("请停用工具并刷新后重试".into())}
+                if crate::bookmarks::running(&root)?{return Err("请先正常关闭正在运行的收藏条再更新".into())}
+                let bytes=fetch(&p.url,p.bytes,Some(id))?;
+                report(Some(id),"installing",bytes.len(),None);
+                return crate::native_packages::install(&root,p,&bytes,&authorization,expected_revision)
+            }
             let p=catalog.packages.iter().find(|p|p.approved.id==id&&p.approved.sha256==sha256).ok_or("在线目录已变化，请重新读取")?;
             if !p.compatible(){return Err("请先更新 TempKit，再安装此工具版本".into())}
             let current=crate::storage::tool_record_dir(&root,id)?;

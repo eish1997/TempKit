@@ -38,7 +38,7 @@ impl Runtime {
         let generation = owners.sequence.checked_add(1).ok_or("工具代次已用尽")?;
         owners.sequence = generation;
         owners.enabled.insert(id, (generation, Arc::new(package)));
-        match id { ToolId::Ink=>&self.1, ToolId::Notes=>&self.2, ToolId::Arke=>return Err("外部程序不加载宿主运行时".into()) }.store(generation,std::sync::atomic::Ordering::Release);
+        match id { ToolId::Ink=>&self.1, ToolId::Notes=>&self.2, ToolId::Arke|ToolId::Bookmarks=>return Err("外部程序不加载宿主运行时".into()) }.store(generation,std::sync::atomic::Ordering::Release);
         owners.errors.remove(&id);
         Ok(())
     }
@@ -117,7 +117,7 @@ impl Runtime {
         if saved {
             owners.windows.retain(|_, package| package.info.id != id);
             owners.enabled.remove(&id);
-            match id { ToolId::Ink=>&self.1, ToolId::Notes=>&self.2, ToolId::Arke=>return Err("外部程序不加载宿主运行时".into()) }.store(0,std::sync::atomic::Ordering::Release);
+            match id { ToolId::Ink=>&self.1, ToolId::Notes=>&self.2, ToolId::Arke|ToolId::Bookmarks=>return Err("外部程序不加载宿主运行时".into()) }.store(0,std::sync::atomic::Ordering::Release);
             owners.errors.remove(&id);
         }
         owners.draining.remove(&id);
@@ -218,15 +218,23 @@ pub fn tools_panel_styles(window:tauri::WebviewWindow,id:ToolId,generation:u64)-
     let css=|name:&str|->Result<&str,String>{
         std::str::from_utf8(package.files.get(name).ok_or("工具缺少面板资源")?).map_err(|e|e.to_string())
     };
+    let context = match package.files.get("panel-actions.json") {
+        None => None,
+        Some(bytes) => {
+            let actions:Value=serde_json::from_slice(bytes).map_err(|e|format!("工具动作无效：{e}"))?;
+            let action=actions.get(package.info.contributions.panel_context_action()).filter(|v|v.is_object()).ok_or("缺少入口右键动作")?;
+            Some(action.clone())
+        }
+    };
     match id{
-        ToolId::Arke=>Err("外部工具没有宿主样式".into()),
-        ToolId::Notes=>Ok(json!({"css":css("board-notes.css")?})),
+        ToolId::Arke|ToolId::Bookmarks=>Err("外部工具没有宿主样式".into()),
+        ToolId::Notes=>Ok(json!({"css":css("board-notes.css")?,"context":context})),
         ToolId::Ink=>{
             let png=package.files.get("pencil-cursor.png").ok_or("工具缺少画笔图标")?;
             let options:Value=serde_json::from_slice(package.files.get("panel-options.json").ok_or("工具缺少选项")?)
                 .map_err(|e|format!("工具选项无效：{e}"))?;
             let style=css("ink-tools.css")?.replace("url(\"pencil-cursor.png\")",&format!("url(\"data:image/png;base64,{}\")",STANDARD.encode(png)));
-            Ok(json!({"css":style,"options":options}))
+            Ok(json!({"css":style,"options":options,"context":context}))
         }
     }
 }

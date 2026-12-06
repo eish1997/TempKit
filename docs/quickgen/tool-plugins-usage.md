@@ -33,3 +33,8 @@
 移除入口会停用 QuickGen 中的入口并保留下载程序与 Arke 内容；不会关闭已打开的 Arke，也不会卸载其搜索服务或删除配置。再次添加复用已有程序。隐藏入口仍保留已添加状态。QuickGen 退出不退出 Arke。两者目前不交换选中文件、搜索或业务数据，不自动设置文件关联、不安装可选索引服务。
 
 隔离 QuickGen 候选启动 Arke 时使用独立 APPDATA/LOCALAPPDATA 与 --no-resident，且禁用托盘和文件关联钩子；这只用于验证，不改变日常 Arke 配置。上游未来版本对隔离开关或更新路径的兼容性需随适配验证。
+
+### 单独构建画笔或便签
+
+在 desktop 目录运行 `npm run build:ink -- <绝对输出目录>` 或 `npm run build:notes -- <绝对输出目录>`。两者各自使用 plugins 下的清单；便签命令会先编译富文本编辑器。每个独立构建写入自己的输出目录。发布完整工具目录沿用 build-official-tools.mjs 的双包入口及原有签名流程。TempKit 的开发启动、主程序构建和安装器构建均无需先生成便签编辑器。
+工具包可以附带 panel-actions.json，按清单中的 contextAction 选择入口动作。便签支持 leaveOverview、createNote、openCreatedNote（打开本次创建的便签）；画笔支持 clearMarks，可附带确认文字与按钮文字。停用后释放入口处理器和未处理的确认提示。旧包继续采用原有右键行为。正式升级仍按签名目录及版本规则，本机同版本构建仅使用既有开发替换流程。

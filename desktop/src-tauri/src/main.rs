@@ -1,11 +1,14 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod board;
+mod asset_library;
 mod codex_selection;
 mod codex_pipe;
 mod shortcuts;
 mod updates;
 mod tool_registry;
 mod external_tools;
+mod bookmarks;
+mod native_packages;
 mod official_tools;
 mod online_tools;
 mod tool_install;

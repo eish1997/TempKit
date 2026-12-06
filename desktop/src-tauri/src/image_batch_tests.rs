@@ -23,7 +23,10 @@ fn rejected_batch_item_does_not_block_success_or_run_cancelled_item(){
      let headers=String::from_utf8_lossy(&request[..end]);let length:usize=headers.lines().find_map(|line|line.to_ascii_lowercase().strip_prefix("content-length:").map(|v|v.trim().parse().unwrap())).unwrap();if request.len()>=end+4+length{break}
     }
    }
-   assert!(request.starts_with(b"POST /v1/images/edits HTTP/1.1"));requests+=1;assert!(requests<=2,"unexpected resubmission or cancelled execution");
+   assert!(request.starts_with(b"POST /v1/images/edits HTTP/1.1"));let wire=String::from_utf8_lossy(&request);
+   assert!(wire.contains("name=\"n\"\r\n\r\n1\r\n"));
+   assert!(wire.contains("name=\"size\"\r\n\r\n1536x1024\r\n"));
+   requests+=1;assert!(requests<=2,"unexpected resubmission or cancelled execution");
    let(status,response)=if requests==1{("400 Bad Request","{\"error\":\"isolated rejection\"}")}else{("200 OK",body.as_str())};
    write!(stream,"HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{response}",response.len()).unwrap();
   }
@@ -31,8 +34,8 @@ fn rejected_batch_item_does_not_block_success_or_run_cancelled_item(){
  });
  let root=std::env::temp_dir().join(format!("quickgen-batch-{}-{}",std::process::id(),crate::image_budget::now_s().unwrap()));let mut host=ResourceService::open(&root).unwrap();
  host.configure_gateway(GatewayProfile{schema_version:1,profile_id:"p".into(),connection_id:"c".into(),account_id:"synthetic".into(),base_url:format!("http://{address}")},Secret::from_bytes(b"synthetic-only".to_vec())).unwrap();host.record_gateway_check("c",Some(vec!["fixture".into()])).unwrap();
- let binding=host.register_image_binding("c",ImageEditPolicy{model:"fixture".into(),sizes:vec![],qualities:vec![],response_format:Some("b64_json".into())}).unwrap();host.establish_image_budget(3).unwrap();host.approve_image_cost(&binding.capability.reference,1,crate::image_budget::now_s().unwrap()+3600).unwrap();
- let input=host.import_bytes(bytes.clone(),"png","original".into(),Provenance{task_id:None,parent_ids:vec![]}).unwrap();let config=serde_json::json!({"abilities":[{"id":"card","name":"fixture","prompt":"isolated batch","imageBinding":binding.capability.reference,"imageParameters":{}}]});
+ let binding=host.register_image_binding("c",ImageEditPolicy{model:"fixture".into(),sizes:vec!["1024x1536".into(),"1536x1024".into()],qualities:vec![],response_format:Some("b64_json".into())}).unwrap();host.establish_image_budget(3).unwrap();host.approve_image_cost(&binding.capability.reference,1,crate::image_budget::now_s().unwrap()+3600).unwrap();
+ let input=host.import_bytes(bytes.clone(),"png","original".into(),Provenance{task_id:None,parent_ids:vec![]}).unwrap();let config=serde_json::json!({"abilities":[{"id":"card","name":"fixture","prompt":"isolated batch","imageBinding":binding.capability.reference,"imageParameters":{"size":"1024x1536"},"panelAspect":"follow"}]});
  let mut tasks=Vec::new();for n in 0..3{tasks.push(host.admit_board_submission(MockSubmission{submission_id:format!("batch-{n}"),batch_id:Some("shared-batch".into()),preset_id:"card".into(),resource_id:input.resource.id.clone(),simulate_failure:false},&config).unwrap());}
  let cancelled=&tasks[2];host.control_mock(TaskControl{task_id:cancelled.id.clone(),attempt:cancelled.attempt,event_version:cancelled.event_version,action:TaskAction::Cancel}).unwrap();
  let mut worker=ImageExecution::default();let deadline=Instant::now()+Duration::from_secs(10);

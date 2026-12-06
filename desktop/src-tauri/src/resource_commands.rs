@@ -6,12 +6,22 @@ use base64::Engine;
 #[cfg(feature="desktop-diagnostics")]
 #[path="performance_trace.rs"]mod performance_trace;
 type Reply=Result<serde_json::Value,String>;
-enum Operation {ConfirmCost(quickgen_desktop::image_cost_rules::ImageCostRule),TrialRetrySave(String,String),TrialSave(String,String,String,String),TrialModels,TrialFind(String,String),TrialStart(String,String,String,quickgen_desktop::image_trials::TrialSpec),ImageBudget(Option<u64>),ImageStorage(String),
+#[derive(serde::Deserialize)]
+pub struct VersionEdit {
+ action:String,expected:serde_json::Value,#[serde(default)]draft:serde_json::Value,
+ #[serde(default)] target:u64,#[serde(default)] new_id:String,#[serde(default)] references:Vec<VersionReference>,
+ model:Option<(String,quickgen_desktop::image_protocol::ImageEditPolicy)>
+}
+#[derive(serde::Deserialize)]
+#[serde(untagged)]
+enum VersionReference{Existing(String),Import((String,String))}
+struct PresetExport {prompt:String,copies:Vec<quickgen_desktop::drag_exports::DragCopy>}
+enum Operation {PreparePreset(String,mpsc::Sender<Result<PresetExport,String>>),VersionEdit(VersionEdit),AddReferencePreset(serde_json::Value,Vec<(String,String)>),ConfirmCost(quickgen_desktop::image_cost_rules::ImageCostRule),TrialRetrySave(String,String),TrialSave(String,String,String,String,Vec<String>),TrialModels,TrialFind(String,String),TrialStart(String,String,String,quickgen_desktop::image_trials::TrialSpec),ImageBudget(Option<u64>),ImageStorage(String),
 #[cfg(feature="desktop-diagnostics")] GenerationTest(String),
 ReadImageBinding(quickgen_desktop::contracts::CapabilityRef),UnbindImagePreset(String,serde_json::Value),BindImagePreset(String,String,quickgen_desktop::image_protocol::ImageEditPolicy,quickgen_desktop::contracts::Parameters,serde_json::Value),ImageStart(String),ImageShutdown,ImageResume,ImageRetrySave(String,u32,u64),GatewayProbe(String,mpsc::Sender<Result<(quickgen_desktop::gateway_profiles::GatewayProfile,quickgen_desktop::credential_vault::Secret,String),String>>),GatewayProbeCheck(String,String,Option<Vec<String>>),GatewayList,GatewayConfigure(quickgen_desktop::gateway_profiles::GatewayProfile,quickgen_desktop::credential_vault::Secret),GatewayRotate(String,String,String,quickgen_desktop::credential_vault::Secret),GatewayRevoke(String),CopyRead(String,mpsc::Sender<Result<(String,Vec<u8>),String>>),PrepareDrag(String,mpsc::Sender<Result<quickgen_desktop::drag_exports::DragCopy,String>>),Notes,NoteCreate([f64;4],String),NoteGet(String,bool),NotePatch(String,quickgen_desktop::notes::NotePatch),
 #[cfg(feature="desktop-diagnostics")] ReviewFault(bool),
 #[cfg(feature="desktop-diagnostics")] NotesFault(String,String,bool),
-Read(String),ReadExternal(String),Import(String,String),Prepare(serde_json::Value),Verify(String),Activate(serde_json::Value),Storage,Export,Submit(Vec<quickgen_desktop::tasks::MockSubmission>),Control(quickgen_desktop::tasks::TaskControl),Feed(Option<u64>),Tasks,Scene,SaveScene(u64,serde_json::Value),Place(quickgen_desktop::scenes::OutputPlacement)}
+Read(String),ReadExternal(String),Import(String,String),Prepare(serde_json::Value),Verify(String),Activate(serde_json::Value),Storage,Export,Submit(Vec<quickgen_desktop::tasks::MockSubmission>),Control(quickgen_desktop::tasks::TaskControl),Feed(Option<u64>),Tasks,Scene,NodePreview(String,String),PlacePreset(u64,String,String,f64,f64),SaveScene(u64,serde_json::Value),Place(quickgen_desktop::scenes::OutputPlacement)}
 struct ReadRequest {operation:Operation,reply:mpsc::Sender<Reply>,#[cfg(feature="desktop-diagnostics")] queued:Option<std::time::Instant>}
 #[cfg(feature="desktop-diagnostics")]
 impl Operation {
@@ -26,12 +36,12 @@ impl Operation {
    Self::ImageStart(..)=>"image_start",Self::ImageShutdown=>"image_shutdown",Self::ImageResume=>"image_resume",Self::ImageRetrySave(..)=>"image_retry_save",
    Self::GatewayProbe(..)=>"gateway_probe",Self::GatewayProbeCheck(..)=>"gateway_probe_check",Self::GatewayList=>"gateway_list",
    Self::GatewayConfigure(..)=>"gateway_configure",Self::GatewayRotate(..)=>"gateway_rotate",Self::GatewayRevoke(..)=>"gateway_revoke",
-   Self::CopyRead(..)=>"copy_read",Self::PrepareDrag(..)=>"drag_prepare",Self::Notes=>"notes_list",Self::NoteCreate(..)=>"note_create",
+   Self::CopyRead(..)=>"copy_read",Self::PreparePreset(..)=>"preset_drag_prepare",Self::PrepareDrag(..)=>"drag_prepare",Self::Notes=>"notes_list",Self::NoteCreate(..)=>"note_create",
    Self::NoteGet(..)=>"note_get",Self::NotePatch(..)=>"note_patch",Self::ReviewFault(..)=>"review_fault",Self::NotesFault(..)=>"notes_fault",
-   Self::Read(..)=>"resource_read",Self::ReadExternal(..)=>"external_read",Self::Import(..)=>"resource_import",
+   Self::VersionEdit(..)=>"preset_version",Self::AddReferencePreset(..)=>"add_reference_preset",Self::Read(..)=>"resource_read",Self::ReadExternal(..)=>"external_read",Self::Import(..)=>"resource_import",
    Self::Prepare(..)=>"migration_prepare",Self::Verify(..)=>"migration_verify",Self::Activate(..)=>"migration_activate",
    Self::Storage=>"storage_status",Self::Export=>"recovery_export",Self::Submit(..)=>"task_submit",Self::Control(..)=>"task_control",
-   Self::Feed(..)=>"task_feed",Self::Tasks=>"task_snapshot",Self::Scene=>"scene_snapshot",Self::SaveScene(..)=>"scene_save",Self::Place(..)=>"result_place",
+   Self::Feed(..)=>"task_feed",Self::Tasks=>"task_snapshot",Self::Scene=>"scene_snapshot",Self::NodePreview(..)=>"node_reference_preview",Self::PlacePreset(..)=>"scene_place_preset",Self::SaveScene(..)=>"scene_save",Self::Place(..)=>"result_place",
   }
  }
 }
@@ -129,6 +139,7 @@ async fn dispatch(window:tauri::WebviewWindow,operation:Operation)->Reply {
                               if parameters.keys().any(|key|!matches!(key.as_str(),"size"|"quality")){return Err("Only size and quality may be stored as image options".into())}
                               let config=crate::storage::load_config(app.clone())?;
                               let card=config["abilities"].as_array().ok_or("Invalid abilities")?.iter().find(|card|card["id"].as_str()==Some(&preset_id)).ok_or("预设已不存在")?;
+                              if (card["referenceResourceId"].is_string()||card["referenceResourceIds"].is_array())&&quickgen_desktop::image_protocol::ImageProtocol::for_model(&policy.model)!=quickgen_desktop::image_protocol::ImageProtocol::GeminiImageChat{return Err("此预设含参考图，请选择支持参考图输入的 Gemini Chat 模型".into())}
                               let binding=service.register_image_binding(&connection_id,policy)?;
                               let mut task_parameters=parameters.clone();task_parameters.insert("prompt".into(),quickgen_desktop::contracts::ParameterValue::Text(card["prompt"].as_str().ok_or("预设指令无效")?.into()));
                               let preset=quickgen_desktop::contracts::Preset{schema_version:1,id:preset_id.clone(),name:card["name"].as_str().ok_or("预设名称无效")?.into(),capability:binding.capability.reference.clone(),parameters:task_parameters,cover_resource_id:None};
@@ -151,10 +162,10 @@ async fn dispatch(window:tauri::WebviewWindow,operation:Operation)->Reply {
                             Operation::GatewayList=>service.gateway_connection_summaries().and_then(|v|serde_json::to_value(v).map_err(|_|"connection list unavailable".into())),
                             Operation::ConfirmCost(rule)=>service.install_image_cost_rule(&rule).map(serde_json::Value::String),
                             Operation::TrialModels=>service.trial_models().map(serde_json::Value::Array),
-                            Operation::TrialSave(subject,operation,key,name)=>(||{
+                            Operation::TrialSave(subject,operation,key,name,tags)=>(||{
                                 let task=service.find_trial(&subject,&operation)?.ok_or("未查到本次配对的试跑")?;
                                 let ready=service.gateway_connections()?.iter().any(|c|c.id==task.request.capability.connection_id && c.status==quickgen_desktop::contracts::ConnectionStatus::Ready);
-                                crate::storage::save_trial_card(&app,&subject,&key,&name,&task,ready)
+                                crate::storage::save_trial_card(&app,&subject,&key,&name,&task,ready,&tags)
                             })(),
                             Operation::TrialFind(subject,operation)=>service.find_trial(&subject,&operation).and_then(|task|{
                                 let retry=task.as_ref().is_some_and(|t|image_worker.status().is_some_and(|w|w.task_id==t.id && w.attempt==t.attempt && w.save_failed) || t.failure.as_ref().is_some_and(|f|f.stage==quickgen_desktop::contracts::FailureStage::Archive));
@@ -175,6 +186,17 @@ async fn dispatch(window:tauri::WebviewWindow,operation:Operation)->Reply {
                             Operation::GatewayConfigure(profile,token)=>service.configure_gateway(profile,token).and_then(|v|serde_json::to_value(v).map_err(|_|"connection response unavailable".into())),
                             Operation::GatewayRevoke(id)=>service.revoke_gateway(&id).map(|_|serde_json::json!({"revoked":true})),
                             Operation::CopyRead(id,reply)=>reply.send(service.read(&id).map(|(record,bytes)|(record.resource.mime,bytes))).map(|_|serde_json::json!(null)).map_err(|_|"copy requester closed".to_string()),
+                            Operation::PreparePreset(id,reply)=>{
+                                let result=(||{
+                                    let config=crate::storage::load_config(app.clone())?;
+                                    let card=config["abilities"].as_array().into_iter().flatten().find(|row|row["id"]==id).ok_or("预设已删除")?;
+                                    let prompt=card["prompt"].as_str().ok_or("缺少提示词")?.to_owned();
+                                    let ids=ordered_preset_references(card)?;
+                                    let copies=ids.iter().map(|id|service.prepare_drag_copy(id)).collect::<Result<Vec<_>,_>>()?;
+                                    Ok(PresetExport{prompt,copies})
+                                })();
+                                reply.send(result).map(|_|serde_json::Value::Null).map_err(|_|"drag requester closed".to_owned())
+                            },
                             Operation::PrepareDrag(id,reply)=>{let result=service.prepare_drag_copy(&id);reply.send(result).map(|_|serde_json::json!(null)).map_err(|_|"drag requester closed".to_string())},
                             #[cfg(feature="desktop-diagnostics")]
                             Operation::ReviewFault(enabled)=>service.review_archive_fault(enabled),
@@ -194,6 +216,60 @@ async fn dispatch(window:tauri::WebviewWindow,operation:Operation)->Reply {
                             Operation::NotePatch(id,patch)=>service.note_patch(&id,patch).and_then(|v|serde_json::to_value(v).map_err(|e|e.to_string())),
                             Operation::ReadExternal(path)=>read_external(&path),
                             Operation::Read(id)=>service.read(&id).map(|(record,bytes)|serde_json::json!({"record":record,"data":format!("data:{};base64,{}",record.resource.mime,base64::engine::general_purpose::STANDARD.encode(bytes))})),
+                            Operation::VersionEdit(mut edit)=>(||{
+                             let mut held=Vec::new();
+                             let owner=format!("version-{}-{}",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(|_|"时钟无效")?.as_nanos());
+                             let result=(||{
+                              if matches!(edit.action.as_str(),"save"|"copy"){
+                               let mut ids=Vec::new();
+                               for reference in edit.references{
+                                let id=match reference{VersionReference::Existing(id)=>id,VersionReference::Import((data,name))=>{
+                                 let (bytes,ext)=decode_import(&data)?;
+                                 service.import_bytes(bytes,ext,name,quickgen_desktop::contracts::Provenance{task_id:None,parent_ids:vec![]})?.resource.id
+                                }};
+                                if !held.contains(&id){service.retain("preset_reference",&owner,&id)?;held.push(id.clone());}
+                                ids.push(id);
+                               }
+                               let obj=edit.draft.as_object_mut().ok_or("无效预设")?;obj.remove("referenceResourceId");obj.remove("referenceResourceIds");
+                               if !ids.is_empty(){edit.draft["referenceResourceIds"]=serde_json::json!(ids);}
+                               if let Some((connection,policy))=edit.model{
+                                let binding=service.register_image_binding(&connection,policy)?;
+                                edit.draft["imageBinding"]=serde_json::to_value(binding.capability.reference).map_err(|e|e.to_string())?;
+                               }
+                               if let Some(reference)=edit.draft.get("imageBinding").filter(|v|!v.is_null()){
+                                let binding=service.image_binding(&serde_json::from_value(reference.clone()).map_err(|_|"无效模型绑定")?)?;
+                                if !ids.is_empty()&&quickgen_desktop::image_protocol::ImageProtocol::for_model(&binding.policy.model)!=quickgen_desktop::image_protocol::ImageProtocol::GeminiImageChat{return Err("此模型不支持预设参考图".into())}
+                               }
+                              }
+                              crate::storage::edit_version(&app,&edit.expected,&edit.action,&edit.draft,edit.target,&edit.new_id)
+                             })();
+                             if result.is_err(){for id in held{service.release("preset_reference",&owner,&id)?;}}
+                             else{service.release_unused_preset_references(&crate::storage::load_config(app.clone())?)?;}
+                             result
+                            })(),
+                            Operation::AddReferencePreset(mut card,images)=>(||{
+                             let id=card["id"].as_str().ok_or("预设缺少标识")?.to_owned();
+                             let config=crate::storage::load_config(app.clone())?;
+                             if config["abilities"].as_array().is_some_and(|cards|cards.iter().any(|c|c["id"]==id)){return Ok(serde_json::Value::Null)}
+                             let mut resources=Vec::with_capacity(images.len());
+                             let result=(||{
+                              for (data,name) in images{
+                               let (bytes,ext)=decode_import(&data)?;
+                               let record=service.import_bytes(bytes,ext,name,quickgen_desktop::contracts::Provenance{task_id:None,parent_ids:vec![]})?;
+                               resources.push(record.resource.id.clone());
+                               service.retain("preset_reference",&id,&record.resource.id)?;
+                              }
+                              card["referenceResourceIds"]=serde_json::json!(&resources);
+                              crate::storage::add_ability(app.clone(),card)
+                             })();
+                             if let Err(error)=result{
+                              let saved=crate::storage::load_config(app.clone())?;
+                              if saved["abilities"].as_array().is_some_and(|cards|cards.iter().any(|c|c["id"]==id&&c["referenceResourceIds"]==serde_json::json!(&resources))){return Ok(serde_json::Value::Null)}
+                              for resource in resources{service.release("preset_reference",&id,&resource)?;service.retire(&resource)?;}
+                              return Err(error)
+                             }
+                             Ok(serde_json::Value::Null)
+                            })(),
                             Operation::Import(data,name)=>decode_import(&data).and_then(|(bytes,extension)|service.import_bytes(bytes,extension,name,quickgen_desktop::contracts::Provenance{task_id:None,parent_ids:vec![]})).and_then(|record|serde_json::to_value(record).map_err(|e|e.to_string())),
                             Operation::Prepare(mut snapshot)=>crate::storage::migration_backup(&app).and_then(|backup|{
                                 let object=snapshot.as_object_mut().ok_or("scene must be an object")?;object.insert("configBackup".into(),backup);
@@ -211,6 +287,49 @@ async fn dispatch(window:tauri::WebviewWindow,operation:Operation)->Reply {
                             Operation::Control(command)=>service.control_mock(command).and_then(|task|serde_json::to_value(task).map_err(|e|e.to_string())),
                             Operation::Feed(after)=>service.task_feed(after).and_then(|feed|serde_json::to_value(feed).map_err(|e|e.to_string())).map(|mut feed|{feed["scheduler_error"]=serde_json::json!(scheduler_error);feed["image_work"]=serde_json::json!(image_worker.status());feed}),
                             Operation::Scene=>service.scene_snapshot().map(|scene|serde_json::json!(scene)),
+                            Operation::NodePreview(node,id)=>(||{
+                                let scene=service.scene_snapshot()?.ok_or("画板尚未初始化")?;
+                                let snapshot=scene["presetNodes"].as_array().into_iter().flatten()
+                                    .find(|entry|entry["id"]==node).map(|entry|&entry["snapshot"]).ok_or("节点已移除")?;
+                                if !snapshot["referenceResourceIds"].as_array().is_some_and(|ids|ids.iter().any(|value|*value==id)){
+                                    return Err("参考图不属于此节点".into());
+                                }
+                                let (record,bytes)=service.read(&id)?;
+                                Ok(serde_json::json!({"data":format!("data:{};base64,{}",record.resource.mime,base64::engine::general_purpose::STANDARD.encode(bytes))}))
+                            })(),
+                            Operation::PlacePreset(revision,id,preset,x,y)=>(||{
+                                if let Some(saved)=service.replay_preset_placement(revision,&id)?{return Ok(saved)}
+                                let config=crate::storage::load_config(app.clone())?;
+                                let card=config["abilities"].as_array().into_iter().flatten()
+                                    .find(|card|card["id"]==preset).ok_or("预设已删除")?;
+                                if card["coverWarning"].is_string(){return Err("预设封面缺失".into())}
+                                let reference_ids=ordered_preset_references(card)?;
+                                for resource in &reference_ids{service.read(resource)?;}
+                                let mut inputs=vec![];
+                                let mut outputs=vec![];
+                                if let Some(binding)=card.get("imageBinding").filter(|value|!value.is_null()){
+                                    let reference=serde_json::from_value(binding.clone()).map_err(|_|"无效能力绑定")?;
+                                    let capability=service.image_binding(&reference)?.capability;
+                                    inputs=capability.inputs.into_iter().filter(|port|port.role!="reference").collect();
+                                    outputs=capability.outputs;
+                                }else if card["referenceResourceId"].is_null() && card["referenceResourceIds"].is_null(){
+                                    (inputs,outputs)=quickgen_desktop::tasks::mock_image_ports();
+                                }
+                                let mut cover=None;
+                                if let Some(data)=card["cover"].as_str().filter(|data|!data.is_empty()){
+                                    let (bytes,ext)=decode_import(data)?;
+                                    cover=Some(service.import_bytes(bytes,ext,format!("preset-cover.{ext}"),
+                                        quickgen_desktop::contracts::Provenance{task_id:None,parent_ids:vec![]})?.resource.id);
+                                }
+                                let mut snapshot=serde_json::json!({"version":1,"presetId":preset,"name":card["name"],"prompt":card["prompt"],
+                                    "presetVersion":card["activeVersion"].as_u64().unwrap_or(1),"coverPreset":card["coverPreset"].as_str().unwrap_or(&preset),
+                                    "coverResourceId":cover,"referenceResourceIds":reference_ids,"inputs":inputs,"outputs":outputs,
+                                    "panelAspect":card["panelAspect"],"imageParameters":card["imageParameters"],"outputCount":card["outputCount"].as_u64().unwrap_or(1)});
+                                if let Some(text)=card["negativePrompt"].as_str().filter(|text|!text.trim().is_empty()){
+                                    snapshot["negativePrompt"]=serde_json::json!(text);
+                                }
+                                service.place_preset_node(revision,serde_json::json!({"id":id,"x":x,"y":y,"snapshot":snapshot}))
+                            })(),
                             Operation::SaveScene(revision,scene)=>service.save_scene(revision,scene),
                             Operation::Place(p)=>service.place_task_output(p.revision,&p.task_id,p.attempt,&p.resource_id,p.x,p.y),
                         },
@@ -265,8 +384,8 @@ pub async fn trial_models(window:tauri::WebviewWindow)->Reply {
 pub async fn trial_find(window:tauri::WebviewWindow,subject:String,operation:String)->Reply{
     dispatch(window,Operation::TrialFind(subject,operation)).await
 }
-pub async fn trial_save(window:tauri::WebviewWindow,subject:String,operation:String,key:String,name:String)->Reply{
-    dispatch(window,Operation::TrialSave(subject,operation,key,name)).await
+pub async fn trial_save(window:tauri::WebviewWindow,subject:String,operation:String,key:String,name:String,tags:Vec<String>)->Reply{
+    dispatch(window,Operation::TrialSave(subject,operation,key,name,tags)).await
 }
 pub async fn trial_retry_save(window:tauri::WebviewWindow,subject:String,operation:String)->Reply{
     dispatch(window,Operation::TrialRetrySave(subject,operation)).await
@@ -290,6 +409,33 @@ pub async fn migration_activate(window:tauri::WebviewWindow,snapshot:serde_json:
     dispatch(window,Operation::Activate(snapshot)).await
 }
 #[tauri::command]
+pub async fn preset_model_choices(window:tauri::WebviewWindow)->Reply{
+ if !matches!(window.label(),"manager"|"library"){return Err("manager only".into())}
+ dispatch(window,Operation::TrialModels).await
+}
+#[tauri::command]
+pub async fn preset_edit(window:tauri::WebviewWindow,edit:VersionEdit)->Reply{
+ if !matches!(window.label(),"manager"|"library"){return Err("manager only".into())}
+ if !["save","switch","copy","deleteVersion","deletePreset"].contains(&edit.action.as_str()){return Err("无效版本操作".into())}
+ if edit.references.iter().any(|r|matches!(r,VersionReference::Import((data,name)) if data.len()>7*1024*1024||name.trim().is_empty()||name.len()>1024)){return Err("无效参考图".into())}
+ if edit.references.iter().filter_map(|r|match r{VersionReference::Import((data,_))=>Some(data.len()),_=>None}).sum::<usize>()>64*1024*1024{return Err("参考图合计过大".into())}
+ dispatch(window,Operation::VersionEdit(edit)).await
+}
+#[tauri::command]
+pub async fn preset_reference_preview(window:tauri::WebviewWindow,id:String,preset_id:String)->Reply{
+ if window.label()!="manager"{return Err("manager only".into())}
+ let config=crate::storage::load_config(window.app_handle().clone())?;
+ let visible=config["abilities"].as_array().into_iter().flatten().any(|card|card["id"]==preset_id&&(card["referenceResourceId"]==id||card["referenceResourceIds"].as_array().is_some_and(|ids|ids.iter().any(|v|*v==id))));
+ if !visible{return Err("参考图未关联此预设".into())}
+ dispatch(window,Operation::Read(id)).await
+}
+#[tauri::command]
+pub async fn add_reference_preset(window:tauri::WebviewWindow,ability:serde_json::Value,images:Vec<(String,String)>)->Reply{
+ if window.label()!="manager"||images.is_empty()||images.len()>u16::MAX as usize||images.iter().any(|(data,name)|data.len()>7*1024*1024||name.trim().is_empty()||name.len()>1024){return Err("无效参考图".into())}
+ if images.iter().map(|(data,_)|data.len()).sum::<usize>()>64*1024*1024{return Err("参考图合计过大，请压缩后再添加".into())}
+ dispatch(window,Operation::AddReferencePreset(ability,images)).await
+}
+#[tauri::command]
 pub async fn resource_import(window:tauri::WebviewWindow,data:String,name:String)->Reply{
     if window.label()!="main"||data.len()>28*1024*1024||name.trim().is_empty()||name.len()>1024{return Err("invalid image import".into());}
     dispatch(window,Operation::Import(data,name)).await
@@ -307,6 +453,16 @@ pub async fn scene_snapshot(window:tauri::WebviewWindow)->Reply{
 #[tauri::command]
 pub async fn scene_save(window:tauri::WebviewWindow,revision:u64,scene:serde_json::Value)->Reply{
     if window.label()!="main"{return Err("main only".into());}dispatch(window,Operation::SaveScene(revision,scene)).await
+}
+#[tauri::command]
+pub async fn node_reference_preview(window:tauri::WebviewWindow,node:String,id:String)->Reply{
+    authorized(window.label(),&id)?;
+    dispatch(window,Operation::NodePreview(node,id)).await
+}
+#[tauri::command]
+pub async fn scene_place_preset(window:tauri::WebviewWindow,revision:u64,id:String,preset:String,x:f64,y:f64)->Reply{
+    if window.label()!="main"||id.len()>128||!id.starts_with("node-")||!x.is_finite()||!y.is_finite(){return Err("invalid node placement".into())}
+    dispatch(window,Operation::PlacePreset(revision,id,preset,x,y)).await
 }
 #[tauri::command]
 pub async fn scene_place_output(window:tauri::WebviewWindow,placement:quickgen_desktop::scenes::OutputPlacement)->Reply{
@@ -401,6 +557,67 @@ pub async fn notes_test_fault(window:tauri::WebviewWindow,id:String,stage:String
 }
 
 
+fn ordered_preset_references(card:&serde_json::Value)->Result<Vec<String>,String>{
+    match card.get("referenceResourceIds"){
+        Some(ids)=>serde_json::from_value(ids.clone()).map_err(|_|"无效参考图列表".into()),
+        None=>Ok(card["referenceResourceId"].as_str().map(String::from).into_iter().collect()),
+    }
+}
+fn drag_target_outside(window:&tauri::WebviewWindow,x:f64,y:f64)->Result<bool,String>{
+ use windows::Win32::{Foundation::POINT,UI::{Input::KeyboardAndMouse::{GetAsyncKeyState,VK_LBUTTON,VK_ESCAPE},
+    WindowsAndMessaging::{GetCursorPos,WindowFromPoint,GetAncestor,GA_ROOT}}};
+ unsafe{
+  if GetAsyncKeyState(i32::from(VK_LBUTTON.0))>=0||GetAsyncKeyState(i32::from(VK_ESCAPE.0))<0{return Ok(false);}
+  let mut p=POINT::default();GetCursorPos(&mut p).map_err(|e|e.to_string())?;
+  let origin=window.inner_position().map_err(|e|e.to_string())?;
+  let dpi=window.scale_factor().map_err(|e|e.to_string())?;
+  if ((f64::from(p.x-origin.x)/dpi-x).hypot(f64::from(p.y-origin.y)/dpi-y))<=4.{return Ok(false);}
+  let target=GetAncestor(WindowFromPoint(p),GA_ROOT);
+  Ok(!target.0.is_null()&&!window.app_handle().webview_windows().values().any(|w|w.hwnd().is_ok_and(|hwnd|hwnd==target)))
+ }
+}
+#[tauri::command]
+pub fn preset_external_target(window:tauri::WebviewWindow,x:f64,y:f64)->Result<bool,String>{
+ if window.label()!="main"{return Err("main only".into())}
+ drag_target_outside(&window,x,y)
+}
+#[tauri::command]
+pub async fn preset_drag_out(window:tauri::WebviewWindow,id:String,x:f64,y:f64,preview:Option<quickgen_desktop::native_file_drag::CardPreview>)->Reply{
+ if window.label()!="main"{return Err("main only".into())}
+ if !drag_target_outside(&window,x,y)?{return Ok(serde_json::json!({"outcome":"Cancelled"}))}
+ if DRAG_ACTIVE.swap(true,std::sync::atomic::Ordering::AcqRel){return Err("已有拖放进行中".into())}
+ let active=DragActive;let (send,receive)=mpsc::channel();
+ dispatch(window.clone(),Operation::PreparePreset(id,send)).await?;
+ let export=receive.recv().map_err(|e|e.to_string())??;
+ let (finish,wait)=mpsc::channel::<Reply>();let source=window.clone();
+ window.run_on_main_thread(move||{
+  let result=(||{
+   if !drag_target_outside(&source,x,y)?{return Ok(serde_json::json!({"outcome":"Cancelled"}))}
+   let paths:Vec<_>=export.copies.iter().map(|copy|copy.path.as_path()).collect();
+   let diagnostic=crate::runtime_paths::isolated().map(|root|root.join("preset-drag.json"));
+   let outcome=quickgen_desktop::native_file_drag::drag_preset(&export.prompt,&paths,diagnostic.as_deref(),source.hwnd().map_err(|e|e.to_string())?.0 as isize,preview)?;
+   if let quickgen_desktop::native_file_drag::DropOutcome::Returned(px,py)=outcome{
+    let pos=source.inner_position().map_err(|e|e.to_string())?;let scale=source.scale_factor().map_err(|e|e.to_string())?;
+    return Ok(serde_json::json!({"outcome":"Returned","x":f64::from(px-pos.x)/scale,"y":f64::from(py-pos.y)/scale}))
+   }
+   Ok(serde_json::json!({"outcome":format!("{outcome:?}")}))
+  })();
+  drop(export);let _=finish.send(result);
+ }).map_err(|e|e.to_string())?;
+ tauri::async_runtime::spawn_blocking(move||{
+  let _active=active;
+  let result=wait.recv().map_err(|e|e.to_string())??;
+  if result["outcome"]=="Cancelled"{
+   // OLE may return while the same Escape is still reaching the WebView.
+   // Keep ownership of that gesture without blocking the window message loop.
+   use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState,VK_ESCAPE};
+   while unsafe{GetAsyncKeyState(i32::from(VK_ESCAPE.0))}<0{
+    std::thread::sleep(std::time::Duration::from_millis(10));
+   }
+  }
+  Ok(result)
+ }).await.map_err(|e|e.to_string())?
+}
 static DRAG_ACTIVE:std::sync::atomic::AtomicBool=std::sync::atomic::AtomicBool::new(false);
 pub(crate) fn drag_active()->bool{DRAG_ACTIVE.load(std::sync::atomic::Ordering::Acquire)}
 struct DragActive;
@@ -516,7 +733,7 @@ pub async fn gateway_bind_preset(window:tauri::WebviewWindow,connection_id:Strin
 
 #[tauri::command]
 pub async fn gateway_image_binding(window:tauri::WebviewWindow,reference:quickgen_desktop::contracts::CapabilityRef)->Reply{
- gateway_authorized(window.label())?;dispatch(window,Operation::ReadImageBinding(reference)).await
+ if window.label()!="library"{gateway_authorized(window.label())?;}dispatch(window,Operation::ReadImageBinding(reference)).await
 }
 #[tauri::command]
 pub async fn gateway_unbind_preset(window:tauri::WebviewWindow,preset_id:String,expected:serde_json::Value)->Reply{

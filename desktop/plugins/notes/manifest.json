@@ -1,0 +1,47 @@
+{
+  "id": "notes",
+  "version": "1.0.5",
+  "hostApi": 1,
+  "entry": "note.html",
+  "contributions": {
+    "panel": {
+      "label": "便签",
+      "icon": "sticky-note",
+      "action": "overview",
+      "contextAction": "create"
+    },
+    "actions": [
+      "overview",
+      "create",
+      "focus-recent"
+    ],
+    "services": [
+      "theme",
+      "notes"
+    ],
+    "shortcut": {
+      "action": "note",
+      "modifiers": 1,
+      "key": 83
+    }
+  },
+  "files": [
+    "note.html",
+    "note.css",
+    "note.js",
+    "note-appearance.css",
+    "note-appearance.js",
+    "note-editor.bundle.js",
+    "note-editor.css",
+    "note-icons.js",
+    "notes-overview.js",
+    "board-notes.css",
+    "notes-panel.html",
+    "notes-panel.js",
+    "notes-panel.css",
+    {
+      "name": "panel-actions.json",
+      "source": "panel-actions.json"
+    }
+  ]
+}

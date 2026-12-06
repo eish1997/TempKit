@@ -122,7 +122,7 @@ fn read_item(app:&tauri::AppHandle,row:&crate::codex_selection::SelectedItem,ref
 #[serde(deny_unknown_fields)]
 struct Request {
     version:u8, action:Option<String>, reference:Option<String>, subject:Option<String>,
-    image:Option<String>, rule:Option<quickgen_desktop::image_cost_rules::ImageCostRule>, operation:Option<String>, spec:Option<quickgen_desktop::image_trials::TrialSpec>, save_key:Option<String>, name:Option<String>,
+    image:Option<String>, rule:Option<quickgen_desktop::image_cost_rules::ImageCostRule>, operation:Option<String>, spec:Option<quickgen_desktop::image_trials::TrialSpec>, save_key:Option<String>, name:Option<String>, tags:Option<Vec<String>>,
 }
 
 fn checked_item(app:&tauri::AppHandle,grants:&Grants,reference:&str)->Result<crate::codex_selection::SelectedItem,String>{
@@ -145,7 +145,7 @@ fn trial(app:&tauri::AppHandle,request:Request,grants:&mut Grants,action:&str)->
         return Ok(serde_json::json!({"content":[{"type":"text","text":ack.to_string()}]}))
     }
     if action=="save_trial"{
-        let card=tauri::async_runtime::block_on(crate::resource_commands::trial_save(window,subject,operation,request.save_key.ok_or("缺少存卡操作号")?,request.name.ok_or("缺少预设名称")?))?;
+        let card=tauri::async_runtime::block_on(crate::resource_commands::trial_save(window,subject,operation,request.save_key.ok_or("缺少存卡操作号")?,request.name.ok_or("缺少预设名称")?,request.tags.unwrap_or_default()))?;
         return Ok(serde_json::json!({"content":[{"type":"text","text":card.to_string()}]}))
     }
     let task=if action=="start_trial" {

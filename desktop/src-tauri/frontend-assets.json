@@ -2,6 +2,10 @@
   "core": [
     "board.html",
     "board.css",
+    "preset-cards.css",
+    "preset-parameters.css",
+    "preset-parameters.js",
+    "node-details.js",
     "board.js",
     "board-image-layout.js",
     "board-navigation.js",

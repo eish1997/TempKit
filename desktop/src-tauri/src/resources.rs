@@ -114,6 +114,33 @@ impl ResourceService {
     pub fn release(&mut self,kind:&str,owner:&str,resource:&str)->Result<(),String> {
         self.store.connection.execute("DELETE FROM resource_refs WHERE owner_kind=?1 AND owner_id=?2 AND resource_id=?3",rusqlite::params![kind,owner,resource]).map_err(|e|e.to_string())?; Ok(())
     }
+    /// Configuration commits precede reference cleanup. Reconcile historical
+    /// version owners as well as current cards, preserving every other owner.
+    pub fn release_unused_preset_references(&mut self,config:&serde_json::Value)->Result<(),String>{
+        if config.get("recoveryWarning").is_some(){return Ok(())}
+        let mut live=std::collections::BTreeSet::new();
+        for card in config["abilities"].as_array().ok_or("invalid preset library")? {
+            let versions=card.get("versions").filter(|v|!v.is_null()).map(|v|v.as_array().ok_or("invalid preset versions")).transpose()?;
+            for version in std::iter::once(card).chain(versions.into_iter().flatten().filter(|v|!v.is_null())){
+                if let Some(single)=version["referenceResourceId"].as_str(){live.insert(single);}
+                if let Some(ids)=version.get("referenceResourceIds"){
+                    for id in ids.as_array().ok_or("invalid preset reference list")?{
+                        live.insert(id.as_str().ok_or("invalid preset resource ID")?);
+                    }
+                }
+            }
+        }
+        let tx=self.store.connection.transaction().map_err(|e|e.to_string())?;
+        let held:Vec<String>={
+            let mut query=tx.prepare("SELECT DISTINCT resource_id FROM resource_refs WHERE owner_kind='preset_reference'").map_err(|e|e.to_string())?;
+            let rows=query.query_map([],|row|row.get(0)).map_err(|e|e.to_string())?;
+            rows.collect::<Result<_,_>>().map_err(|e|e.to_string())?
+        };
+        for id in held.iter().filter(|id|!live.contains(id.as_str())){
+            tx.execute("DELETE FROM resource_refs WHERE owner_kind='preset_reference' AND resource_id=?1",[id]).map_err(|e|e.to_string())?;
+        }
+        tx.commit().map_err(|e|e.to_string())
+    }
     /// Retiring is explicit and never deletes content. Actual collection is deferred.
     pub fn retire(&mut self,id:&str)->Result<(),String> {
         let n=self.store.connection.execute("UPDATE resources SET state='retired' WHERE resource_id=?1 AND NOT EXISTS(SELECT 1 FROM resource_refs WHERE resource_id=?1)",[id]).map_err(|e|e.to_string())?;

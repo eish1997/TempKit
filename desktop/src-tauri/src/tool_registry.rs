@@ -9,6 +9,7 @@ pub enum ToolId {
     Ink,
     Notes,
     Arke,
+    Bookmarks,
 }
 
 impl ToolId {
@@ -17,6 +18,7 @@ impl ToolId {
             Self::Ink => "ink",
             Self::Notes => "notes",
             Self::Arke => "arke",
+            Self::Bookmarks => "bookmarks",
         }
     }
 
@@ -25,6 +27,7 @@ impl ToolId {
             Self::Ink => 1,
             Self::Notes => 0,
             Self::Arke => 2,
+            Self::Bookmarks => 3,
         }
     }
 }
@@ -148,7 +151,7 @@ pub(crate) fn change_record(
 
 #[tauri::command]
 pub fn tools_read(window: tauri::WebviewWindow) -> Result<Value, String> {
-    if !matches!(window.label(), "main" | "manager") {
+    if !matches!(window.label(), "main" | "manager" | "library") {
         return Err("仅主面板和设置可以读取工具列表".into());
     }
     let config = crate::storage::load_config(window.app_handle().clone())?;
@@ -160,7 +163,7 @@ pub fn tools_read(window: tauri::WebviewWindow) -> Result<Value, String> {
         "runtime": {"ink":window.state::<crate::tool_windows::Runtime>().state(ToolId::Ink)?,
                     "notes":window.state::<crate::tool_windows::Runtime>().state(ToolId::Notes)?},
         "inkDisable": crate::ink_windows::disable_status(window.app_handle())?,
-        "tools": {"ink": record(&config, ToolId::Ink)?, "notes": record(&config, ToolId::Notes)?, "arke":record(&config,ToolId::Arke)?}
+        "tools": {"ink": record(&config, ToolId::Ink)?, "notes": record(&config, ToolId::Notes)?, "arke":record(&config,ToolId::Arke)?, "bookmarks":record(&config,ToolId::Bookmarks)?}
     }))
 }
 
@@ -171,7 +174,7 @@ pub fn tools_set_entry_visible(
     expected_revision: u64,
     visible: bool,
 ) -> Result<ToolRecord, String> {
-    if window.label() != "manager" {
+    if !matches!(window.label(),"manager"|"library") {
         return Err("仅设置可以修改工具入口".into());
     }
     crate::storage::save_tool_visibility(window.app_handle(), id, expected_revision, visible)

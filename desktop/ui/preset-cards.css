@@ -1,0 +1,4 @@
+.ability{position:relative;overflow:hidden;min-width:0;height:78px;border-radius:var(--radius,var(--ui-radius));border:1px solid #ffffff14;isolation:isolate;cursor:default;text-align:left}
+.ability img{width:100%;height:100%;object-fit:cover;position:absolute;inset:0;transition:filter 120ms}
+.ability:after{content:'';position:absolute;inset:30% 0 0;background:linear-gradient(transparent,#0009)}
+.ability span{position:absolute;left:6px;right:5px;bottom:5px;color:#f3f3f0;font-size:10px;z-index:1}

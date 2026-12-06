@@ -166,10 +166,11 @@ impl ResourceService {
         let prompt=card["prompt"].as_str().ok_or("invalid card prompt")?;
         let card_snapshot=serde_json::json!({"id":submission.preset_id,"name":name,"prompt":prompt});
         let revision=format!("{:x}",Sha256::digest(serde_json::to_vec(&card_snapshot).unwrap()));
+        let (inputs,outputs)=mock_image_ports();
         let capability=Capability{schema_version:1,reference:CapabilityRef{connection_id:"internal-mock".into(),capability_id:"image-mock".into(),revision},
-            inputs:vec![RoleSpec{role:"source".into(),kinds:vec![ResourceKind::Image],min:1,max:1}],outputs:vec![RoleSpec{role:"result".into(),kinds:vec![ResourceKind::Image],min:1,max:1}],
+            inputs,outputs,
             parameters:BTreeMap::from([("prompt".into(),ParameterSpec::Text{required:true,max_length:2000}),("simulate_failure".into(),ParameterSpec::Boolean{required:true})]),permissions:BTreeSet::new(),execution:ExecutionTraits{progress:false,cancel:true,query:false,idempotency:false}};
-        let request=TaskRequest{schema_version:1,submission_id:submission.submission_id.clone(),batch_id:submission.batch_id,preset_id:submission.preset_id,capability:capability.reference.clone(),inputs:vec![ResourceRef{role:"source".into(),resource_id:submission.resource_id.clone()}],parameters:BTreeMap::from([("prompt".into(),ParameterValue::Text(prompt.into())),("simulate_failure".into(),ParameterValue::Boolean(submission.simulate_failure))])};
+        let request=TaskRequest{preset_version:Some(card["activeVersion"].as_u64().unwrap_or(1)),schema_version:1,submission_id:submission.submission_id.clone(),batch_id:submission.batch_id,preset_id:submission.preset_id,capability:capability.reference.clone(),inputs:vec![ResourceRef{role:"source".into(),resource_id:submission.resource_id.clone()}],parameters:BTreeMap::from([("prompt".into(),ParameterValue::Text(prompt.into())),("simulate_failure".into(),ParameterValue::Boolean(submission.simulate_failure))])};
         let (record,_)=self.read(&submission.resource_id)?;
         let resources=BTreeMap::from([(record.resource.id.clone(),record.resource)]);
         let connection=Connection{schema_version:1,id:"internal-mock".into(),adapter_id:"mock".into(),profile_id:"internal".into(),credential_ref:None,status:ConnectionStatus::Ready};
@@ -216,6 +217,10 @@ impl ResourceService {
     }
 }
 fn archive_failure(message:String)->TaskFailure{TaskFailure{code:"archive_failed".into(),stage:FailureStage::Archive,message,outcome_unknown:false}}
+pub fn mock_image_ports()->(Vec<RoleSpec>,Vec<RoleSpec>){
+    let port=|role:&str| RoleSpec{role:role.into(),kinds:vec![ResourceKind::Image],min:1,max:1};
+    (vec![port("source")],vec![port("result")])
+}
 fn mock_png(task:&Task)->Result<Vec<u8>,String>{
     // Deterministic bounded synthetic image, intentionally distinct from input.
     // Labeling and provenance are provided by the archived result metadata/UI.

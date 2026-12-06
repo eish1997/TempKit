@@ -15,6 +15,7 @@ pub mod ink_session;
 
 #[cfg(windows)]
 pub mod native_file_drag;
+mod file_drop_payload;
 
 pub mod drag_exports;
 

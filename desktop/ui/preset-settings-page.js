@@ -12,9 +12,10 @@ window.quickgenPresetSettingsPage=(presetId)=>{
   const form=ctx.root.querySelector('form'),suggestions=document.createElement('datalist');suggestions.id='preset-model-suggestions';ctx.root.append(suggestions);form.elements.model.setAttribute('list',suggestions.id);
   const populate=()=>{suggestions.replaceChildren();const cached=window.quickgenConnectionPages.models.get(form.elements.connection.value);if(cached)for(const model of cached.items){const option=document.createElement('option');option.value=model;suggestions.append(option);}};
   const changed=form.elements.connection.onchange;form.elements.connection.onchange=()=>{changed();populate();};populate();
-  const hint=document.createElement('p');hint.textContent='前往连接设置时保留本页草稿；返回预设库或关闭窗口会放弃未保存内容。';ctx.root.append(hint);
-  for(const [id,title,page] of [['binding-add-connection','添加连接',window.quickgenConnectionPages.add()],['binding-connections','管理与检测连接',window.quickgenConnectionPages.list()]]){
-   const button=document.createElement('button');button.id=id;button.type='button';button.textContent=title;button.onclick=()=>ctx.push(page);ctx.root.append(button);
+  const toolbar=document.createElement('div');toolbar.className='binding-connection-tools';
+  form.insertBefore(toolbar,form.elements.model.closest('label'));
+  for(const [id,title,page] of [['binding-add-connection','添加连接',window.quickgenConnectionPages.add()],['binding-connections','管理连接',window.quickgenConnectionPages.list()]]){
+   const button=document.createElement('button');button.id=id;button.type='button';button.textContent=title;button.onclick=()=>ctx.push(page);toolbar.append(button);
   }
  }};
 };

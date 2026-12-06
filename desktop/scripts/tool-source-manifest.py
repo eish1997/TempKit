@@ -7,7 +7,7 @@ import sys
 root = Path(__file__).resolve().parents[2]
 desktop = root / "desktop"
 files = set()
-for directory in ("editor", "ui", "src-tauri/src", "src-tauri/icons", "src-tauri/capabilities", "src-tauri/nsis"):
+for directory in ("plugins", "ui", "src-tauri/src", "src-tauri/icons", "src-tauri/capabilities", "src-tauri/nsis"):
     files.update(path for path in (desktop / directory).rglob("*") if path.is_file())
 for name in ("package.json", "package-lock.json", "src-tauri/Cargo.toml", "src-tauri/Cargo.lock",
              "src-tauri/tauri.conf.json", "src-tauri/build.rs", "src-tauri/frontend-assets.json",

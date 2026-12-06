@@ -1,14 +1,55 @@
-// Controller diagnosis only: not evidence of WebView mouse/focus behavior.
-const {test}=require('node:test'),assert=require('node:assert/strict'),vm=require('node:vm'),fs=require('node:fs');
+const {test}=require('node:test');
+const assert=require('node:assert/strict');
+const fs=require('node:fs'),vm=require('node:vm');
+const {JSDOM}=require('../node_modules/jsdom');
 const source=fs.readFileSync('desktop/ui/board.js','utf8');
-function setup(){
- let focused=null;class Node{constructor(){this.children=[];this.dataset={};}setAttribute(){}append(...nodes){for(const node of nodes){node.parent=this;this.children.push(node);}}replaceChildren(){this.children=[];}querySelector(selector){return this.children.find(n=>'.'+n.className===selector)||null;}focus(){focused=this;}remove(){if(this.parent)this.parent.children=this.parent.children.filter(n=>n!==this);}}
- const container=new Node(),calls=[],errors=[];const context={cards:new Map(),document:{createElement:()=>new Node()},$:()=>container,src:id=>id,presets:[],managerOpening:false,syncNative:async()=>calls.push(['sync']),invoke:async(command,args)=>calls.push([command,args]),notice:e=>errors.push(e)};vm.createContext(context);
- vm.runInContext(source.slice(source.indexOf('function renderCards('),source.indexOf('renderCards(initialConfig.abilities);'))+source.slice(source.indexOf('async function manager('),source.indexOf("$('add-ability').onclick=")),context);
- context.renderCards([{id:'preset 中文&1',name:'测试预设',prompt:'保留'}]);return {card:container.children[0],calls,errors,focused:()=>focused};
+function fixture({fail=false}={}){
+ const {window}=new JSDOM('<div id="abilities"></div>'),{document}=window,calls=[],messages=[];
+ const ctx=vm.createContext({document,window,open:false,outboundDragging:false,performance:window.performance,innerWidth:800,innerHeight:600,cards:new Map(),presets:[],
+  $:id=>document.getElementById(id),src:()=>'',icon:()=>'<svg></svg>',syncNativeSoon(){},trackBoardWork(){},
+  invoke:async(cmd,args)=>{calls.push([cmd,args]);if(fail)throw Error('write failed');},notice:m=>messages.push(m)});
+ vm.runInContext(fs.readFileSync("desktop/ui/preset-parameters.js","utf8"),ctx);
+ vm.runInContext(source.slice(source.indexOf('function renderCards('),source.indexOf('renderCards(initialConfig.abilities);')),ctx);
+ ctx.renderCards([{id:'sample',name:'sample',prompt:'sample'}]);
+ const card=document.querySelector('.ability');
+ const event=(type,options={})=>card.dispatchEvent(new window.KeyboardEvent(type,{bubbles:true,cancelable:true,...options}));
+ return {document,card,event,calls,messages,settled:()=>vm.runInContext('saveQueue',ctx)};
 }
-const event=()=>({preventDefault(){this.prevented=true;},stopPropagation(){this.stopped=true;}});
-test('context menu action sends the exact preset ID to the host and never submits a task',async()=>{const f=setup(),e=event();f.card.oncontextmenu(e);assert(e.prevented&&e.stopped);const action=f.card.querySelector('.preset-model-menu');assert(action);assert.equal(f.calls.length,0);action.onclick(event());for(let i=0;i<8;i++)await Promise.resolve();assert.deepEqual(JSON.parse(JSON.stringify(f.calls)),[['sync'],['open_manager',{mode:'binding',presetId:'preset 中文&1'}],['show_manager',null]]);assert.equal(f.focused(),f.card);assert.equal(f.errors.length,0);});
-test('keyboard menu opens without execution and Escape restores card focus',()=>{const f=setup();f.card.onkeydown({...event(),key:'F10',shiftKey:true});const action=f.card.querySelector('.preset-model-menu');assert(action);action.onkeydown({...event(),key:'Escape'});assert.equal(f.card.querySelector('.preset-model-menu'),null);assert.equal(f.focused(),f.card);assert.equal(f.calls.length,0);});
-test('focus transition between pointer press and click must not delete the action',async()=>{const f=setup();f.card.oncontextmenu(event());const action=f.card.querySelector('.preset-model-menu');action.onpointerdown(event());action.onblur?.();assert.equal(f.card.querySelector('.preset-model-menu'),action,'blur removed the menu before the browser could dispatch click');action.onclick(event());for(let i=0;i<8;i++)await Promise.resolve();assert.equal(f.calls.filter(c=>c[0]==='open_manager').length,1);});
-test('outside pointer press dismisses menu while a press on its action keeps it',()=>{let handler,removed=0;const document={addEventListener:(type,fn)=>{assert.equal(type,'pointerdown');handler=fn;},querySelectorAll:()=>[{remove(){removed++;}}]};const start=source.indexOf("document.addEventListener('pointerdown',event=>{");assert(start>=0);const end=source.indexOf('},true);',start)+'},true);'.length;vm.runInNewContext(source.slice(start,end),{document});handler({target:{closest:()=>({})}});assert.equal(removed,0);handler({target:{closest:()=>null}});assert.equal(removed,1);});
+test('only context action opens options; removal is a separate icon below all parameters',async()=>{
+ const f=fixture();f.card.click();assert.equal(f.document.querySelector('.card-options'),null);
+ f.event('contextmenu');await f.settled();
+ const panel=f.document.querySelector('.card-options'),action=panel.lastElementChild;
+ assert.equal(panel.querySelectorAll('[role=group]').length,3);
+ assert.equal(action.getAttribute('aria-label'),'移出面板');assert(action.querySelector('svg'));assert.equal(f.calls.length,0);
+ action.click();await f.settled();assert.equal(f.calls.length,1);
+ assert.deepEqual(JSON.parse(JSON.stringify(f.calls[0])),['update_panel_card',{id:'sample',field:'panelHidden',value:true,expectedVersion:1,expectedBinding:null}]);
+ assert.deepEqual(f.messages,['已移出面板']);assert(!panel.isConnected);
+});
+test('keyboard shortcut opens panel, Escape restores focus',async()=>{
+ const f=fixture();f.event('keydown',{key:'F10',shiftKey:true});await f.settled();
+ const panel=f.document.querySelector('.card-options');assert.equal(f.document.activeElement,panel);
+ panel.dispatchEvent(new f.document.defaultView.KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
+ assert(!panel.isConnected);assert.equal(f.document.activeElement,f.card);assert.equal(f.calls.length,0);
+});
+test('failed removal keeps the action available and reports the error',async()=>{
+ const f=fixture({fail:true});f.event('contextmenu');await f.settled();
+ const action=f.document.querySelector('.remove-panel-card');action.click();await f.settled();
+ assert(action.isConnected);assert(!action.disabled);assert.match(f.messages[0],/write failed/);
+});
+test('card drag is owned by its pointer until release, Escape or focus loss',()=>{
+ const f=fixture(),w=f.document.defaultView;
+ const other=f.card.cloneNode(true);
+ other.dataset.preset='other';f.card.after(other);
+ f.document.elementFromPoint=()=>other;
+ const down=()=>{let prevented=false;f.card.onpointerdown({button:0,pointerId:1,clientX:8,clientY:8,preventDefault(){prevented=true;}});assert(prevented);};
+ const pointer=(type,id,x)=>f.document.dispatchEvent(Object.assign(new w.Event(type),{pointerId:id,clientX:x,clientY:8}));
+ down();pointer('pointerup',1,12);
+ down();f.event('keydown',{key:'Escape'});pointer('pointerup',1,22);
+ down();w.dispatchEvent(new w.Event('blur'));pointer('pointerup',1,22);
+ down();pointer('pointercancel',1,22);pointer('pointerup',1,22);
+ assert.equal(f.calls.length,0);
+ down();pointer('pointercancel',2,22);pointer('pointerup',2,22);pointer('pointerup',1,22);pointer('pointerup',1,22);
+ assert.equal(f.calls.length,1);
+ assert.equal(f.calls[0][1].field,'moveBefore');
+ assert.equal(f.calls[0][1].value,'other');
+});

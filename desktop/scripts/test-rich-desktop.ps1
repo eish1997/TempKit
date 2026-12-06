@@ -1,4 +1,4 @@
-﻿param(
+param(
  [Parameter(Mandatory=$true)][string]$Exe,
  [ValidateSet('notes-rich-smoke','notes-rich-capacity','notes-restart','notes-fault','notes-capacity','default-launch','tool-protocol')][string]$Mode='notes-rich-smoke',
  [string]$DataRoot,
@@ -140,7 +140,7 @@ if($InstalledInkSource){
  $saved=(Get-Content -Raw -Encoding UTF8 -LiteralPath (Join-Path $source 'config.json')|ConvertFrom-Json).toolRegistry
  if(!$saved.tools.ink.enabled){throw 'Source has no enabled ink record'}
  $catalog=Get-Content -Raw -Encoding UTF8 -LiteralPath (Join-Path $PSScriptRoot '../src-tauri/official-tools.json')|ConvertFrom-Json
- $approved=$catalog|Where-Object {$_.id -eq 'ink' -and $_.version -eq $saved.tools.ink.installedVersion}
+ $approved=$catalog|Where-Object {$_.id -eq 'ink' -and $_.version -eq $saved.tools.ink.installedVersion -and (!$saved.tools.ink.installedSha256 -or $_.sha256 -eq $saved.tools.ink.installedSha256)}|Select-Object -First 1
  if(!$approved){throw 'No approved ink version for restart'}
  $relative='tool-packages/ink/'+$approved.sha256
  $installed=Join-Path (Join-Path $source $relative) 'official.qgtool'

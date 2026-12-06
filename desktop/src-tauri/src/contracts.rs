@@ -232,6 +232,7 @@ fn references(items: &[ResourceRef], specs: &[RoleSpec], resources: &BTreeMap<St
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TaskRequest {
+    #[serde(default,skip_serializing_if="Option::is_none")] pub preset_version: Option<u64>,
     pub schema_version: u16, pub submission_id: String, pub batch_id: Option<String>,
     pub preset_id: String, pub capability: CapabilityRef,
     pub inputs: Vec<ResourceRef>, pub parameters: Parameters,

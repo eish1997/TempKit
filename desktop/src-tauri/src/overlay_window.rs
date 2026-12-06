@@ -6,6 +6,15 @@ const SUBCLASS_ID:usize=0x51474f43;
 fn tool_style(style:u32)->u32{(style|WS_EX_TOOLWINDOW.0)&!WS_EX_APPWINDOW.0}
 fn overlay_ex_style(style:u32,ink:bool)->u32{let style=tool_style(style);if ink{style&!(WS_EX_WINDOWEDGE.0|WS_EX_CLIENTEDGE.0|WS_EX_DLGMODALFRAME.0|WS_EX_STATICEDGE.0)}else{style}}
 unsafe extern "system" fn preserve_role(hwnd:HWND,message:u32,wparam:WPARAM,lparam:LPARAM,_id:usize,ink:usize)->LRESULT{
+ // Windows can request a caption redraw independently of the current style.
+ if ink!=0{
+  match message{
+   WM_SETTEXT if lparam.0!=0 && *(lparam.0 as *const u16)!=0=>return LRESULT(1),
+   WM_NCPAINT=>return LRESULT(0),
+   WM_NCACTIVATE=>return DefSubclassProc(hwnd,message,wparam,LPARAM(-1)),
+   _=>{}
+  }
+ }
  if message==WM_STYLECHANGING&&!((lparam.0 as *mut STYLESTRUCT).is_null()){
   let styles=&mut *(lparam.0 as *mut STYLESTRUCT);
   if wparam.0 as i32==GWL_EXSTYLE.0{styles.styleNew=overlay_ex_style(styles.styleNew,ink!=0);return LRESULT(0)}
@@ -23,7 +32,7 @@ pub fn install(hwnd:HWND)->Result<(),String>{install_role(hwnd,false)}
 pub fn install_ink(hwnd:HWND)->Result<(),String>{install_role(hwnd,true)}
 fn install_role(hwnd:HWND,ink:bool)->Result<(),String>{unsafe{
  if !SetWindowSubclass(hwnd,Some(preserve_role),SUBCLASS_ID,usize::from(ink)).as_bool(){return Err("Cannot preserve overlay window role".into())}
- if ink{let style=GetWindowLongW(hwnd,GWL_STYLE) as u32;SetWindowLongW(hwnd,GWL_STYLE,(style&!WS_OVERLAPPEDWINDOW.0) as i32);}
+ if ink{SetWindowTextW(hwnd,windows::core::w!("")).map_err(|e|e.to_string())?;let style=GetWindowLongW(hwnd,GWL_STYLE) as u32;SetWindowLongW(hwnd,GWL_STYLE,(style&!WS_OVERLAPPEDWINDOW.0) as i32);}
  let previous=GetWindowLongW(hwnd,GWL_EXSTYLE) as u32;
  SetWindowLongW(hwnd,GWL_EXSTYLE,overlay_ex_style(previous,ink) as i32);
  if ink&&GetWindowLongW(hwnd,GWL_STYLE) as u32&WS_OVERLAPPEDWINDOW.0!=0{return Err("Cannot remove ink native frame".into())}
@@ -42,6 +51,8 @@ fn install_role(hwnd:HWND,ink:bool)->Result<(),String>{unsafe{
    SetWindowLongW(hwnd,GWL_STYLE,(WS_OVERLAPPEDWINDOW|WS_CLIPCHILDREN|WS_CLIPSIBLINGS).0 as i32);
    SetWindowLongW(hwnd,GWL_EXSTYLE,(WS_EX_APPWINDOW|WS_EX_ACCEPTFILES|if pass_through{WS_EX_TRANSPARENT|WS_EX_LAYERED}else{WINDOW_EX_STYLE(0)}).0 as i32);
    SetWindowPos(hwnd,None,0,0,0,0,SWP_NOACTIVATE|SWP_NOMOVE|SWP_NOSIZE|SWP_NOZORDER|SWP_FRAMECHANGED).unwrap();
+   SetWindowTextW(hwnd,w!("late caption")).unwrap();
+   assert_eq!(GetWindowTextLengthW(hwnd),0);
    check();
    assert_ne!(GetWindowLongW(hwnd,GWL_STYLE) as u32&WS_CLIPCHILDREN.0,0);
    assert_eq!(GetWindowLongW(hwnd,GWL_EXSTYLE) as u32&WS_EX_TRANSPARENT.0!=0,pass_through);

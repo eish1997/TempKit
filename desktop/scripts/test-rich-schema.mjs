@@ -1,6 +1,6 @@
 import {test} from 'node:test';import assert from 'node:assert/strict';
 import {EditorState,TextSelection} from 'prosemirror-state';import {history,undo,redo} from 'prosemirror-history';import {wrapIn} from 'prosemirror-commands';
-import {schema,fromText,projection,toggleTodo,unwrapTagBefore,runOutsideComposition} from '../editor/schema.mjs';
+import {schema,fromText,projection,toggleTodo,unwrapTagBefore,runOutsideComposition} from '../plugins/notes/editor/schema.mjs';
 function state(doc){return EditorState.create({doc,plugins:[history()]});}
 test('legacy blank/chinese/newlines are lossless and rich nodes round trip',()=>{for(const text of ['', '\n\n','中文\n\n第二行\n','a\r\nb'])assert.equal(projection(fromText(text)),text);const doc=fromText('a\nb');assert.deepEqual(schema.nodeFromJSON(doc.toJSON()).toJSON(),doc.toJSON());});
 test('logical paragraphs and selection end boundary drive todo, not visual wraps',()=>{let s=state(fromText('long line that wraps\n第二段\nthird'));const next=s.doc.child(0).nodeSize;s=s.apply(s.tr.setSelection(TextSelection.create(s.doc,2,next+1)));toggleTodo(s,tr=>s=s.apply(tr));assert.equal(s.doc.child(0).attrs.todo,true);assert.equal(s.doc.child(1).attrs.todo,false);assert.equal(s.doc.child(2).attrs.todo,false);});

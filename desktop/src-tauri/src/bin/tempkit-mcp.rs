@@ -147,6 +147,7 @@ impl Session {
         let mut request=json!({"version":1,"action":tool,"subject":client.subject,"operation":operation});
         if tool=="save_trial"{
             request["save_key"]=args["saveKey"].clone();
+            if let Some(tags)=args.get("tags"){request["tags"]=tags.clone();}
             request["name"]=args["name"].clone();
         }
         if tool=="start_trial" {
@@ -204,7 +205,7 @@ fn dispatch(request: Value, session: &mut Session) -> Option<Value> {
             "inputSchema":{"type":"object","properties":{"operation":{"type":"string"}},"required":["operation"],"additionalProperties":false}
         },{
             "name":"save_trial","description":"从指定成功试跑创建可独立执行的预设。operation 指所选轮次，saveKey 是本次存卡的稳定操作号。",
-            "inputSchema":{"type":"object","required":["operation","saveKey","name"],"properties":{"operation":{"type":"string"},"saveKey":{"type":"string"},"name":{"type":"string","maxLength":24}},"additionalProperties":false}
+            "inputSchema":{"type":"object","required":["operation","saveKey","name"],"properties":{"operation":{"type":"string"},"saveKey":{"type":"string"},"name":{"type":"string","maxLength":24},"tags":{"type":"array","items":{"type":"string"},"description":"按这次试跑的用途给出相关标签"}},"additionalProperties":false}
         },{
             "name":"retry_trial_save","description":"重试保存已收到的结果。不会提交新的生成请求。",
             "inputSchema":{"type":"object","required":["operation"],"properties":{"operation":{"type":"string"}},"additionalProperties":false}

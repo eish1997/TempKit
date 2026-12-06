@@ -39,7 +39,7 @@ window.quickgenToolSettings = {page() {
     const errors=new Map();
     function failed(id,error){errors.set(id,error);ctx.fail(error);}
     function recovered(id){if(errors.has(id)){ctx.clearError?.(errors.get(id));errors.delete(id);}}
-    let changing = false;
+    let changing = false, openingBookmarks = false;
     async function refreshOnline(){
       if(changing)return;changing=true;check.disabled=true;onlineStatus.textContent='正在检查官方工具库…';
       try{await ctx.invoke('tools_refresh_catalog');recovered('catalog');}
@@ -141,6 +141,28 @@ window.quickgenToolSettings = {page() {
             if(record.enabled){const hint=document.createElement('span');hint.className='tool-update-hint';hint.textContent='先停用并保存，再更新';row.append(hint);}
             if(!entry.compatible)description.textContent+=' · 需要 TempKit '+entry.minHostVersion+' 或兼容的新宿主';
           }
+        }
+        if(definition.kind==='companion'){
+          const add=button(record.enabled?'打开桌面收藏':entry&&record.installedVersion?'启用':'添加桌面收藏',async()=>{
+            if(openingBookmarks)return;
+            openingBookmarks=true;add.disabled=true;
+            try{
+              if(record.enabled)await ctx.invoke('tools_launch_bookmarks');
+              else if(entry && record.installedVersion)await ctx.invoke('tools_set_enabled',{id,enabled:true,expectedRevision:record.revision,clearRevision:null});
+              else await ctx.invoke('tools_add_bookmarks',{expectedRevision:record.revision});
+              recovered(id);
+            }catch(error){failed(id,error);}
+            finally{openingBookmarks=false;if(ctx.active())await refresh().catch(readFailed);}
+          });
+          add.disabled=openingBookmarks;
+          if(record.installedVersion || !entry)row.append(add);
+          if(record.enabled){
+            row.append(button(record.entryVisible?'隐藏入口':'显示入口',()=>change(id,'tools_set_entry_visible',{id,visible:!record.entryVisible,expectedRevision:record.revision})));
+            row.append(button(entry?'停用':'移除入口',()=>setEnabled(id,false,null,record.revision)));
+          }
+          if(index>0)row.append(button('上移',()=>move(id,order[index-1])));
+          if(index+1<order.length)row.append(button('下移',()=>move(id,order[index+1])));
+          list.append(row);continue;
         }
         if(definition.kind==='external'){
           summary.replaceChildren(label,document.createTextNode('　'+(preparing?

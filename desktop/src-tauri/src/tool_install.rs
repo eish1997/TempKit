@@ -4,10 +4,10 @@ use std::{fs, io::{Read, Write}, os::windows::fs::MetadataExt, path::{Path, Path
 use std::sync::{Mutex, atomic::{AtomicU64, Ordering}};
 use tauri::{Emitter, Manager};
 
-static INSTALL: Mutex<()> = Mutex::new(());
+pub(crate) static INSTALL: Mutex<()> = Mutex::new(());
 static NEXT: AtomicU64 = AtomicU64::new(0);
 
-fn managed_directory(path: &Path, create: bool) -> Result<(), String> {
+pub(crate) fn managed_directory(path: &Path, create: bool) -> Result<(), String> {
     if create {
         match fs::create_dir(path) {
             Ok(()) => (),
@@ -22,7 +22,7 @@ fn managed_directory(path: &Path, create: bool) -> Result<(), String> {
     Ok(())
 }
 
-fn version_dir(root: &Path, id: ToolId, hash: &str, create: bool) -> Result<PathBuf, String> {
+pub(crate) fn version_dir(root: &Path, id: ToolId, hash: &str, create: bool) -> Result<PathBuf, String> {
     let packages = root.join("tool-packages");
     managed_directory(&packages, create)?;
     let tool = packages.join(id.key());
@@ -201,7 +201,7 @@ pub fn adopt_legacy_copy(root:&Path,first:&Path,second:&Path)->Result<(),String>
 
 #[tauri::command]
 pub async fn tools_install_package(window: tauri::WebviewWindow, bytes: Vec<u8>, expected_revision: u64) -> Result<ToolRecord, String> {
-    if window.label() != "manager" { return Err("仅设置可以安装工具".into()); }
+    if !matches!(window.label(),"manager"|"library") { return Err("仅设置可以安装工具".into()); }
     let app = window.app_handle().clone();
     let root = crate::runtime_paths::data(&app)?;
     let record = tauri::async_runtime::spawn_blocking(move || install(&root, &bytes, expected_revision))
@@ -212,7 +212,7 @@ pub async fn tools_install_package(window: tauri::WebviewWindow, bytes: Vec<u8>,
 
 #[tauri::command]
 pub async fn tools_uninstall(window:tauri::WebviewWindow,id:ToolId,expected_revision:u64)->Result<ToolRecord,String>{
-    if window.label()!="manager"{return Err("仅设置可以卸载工具".into())}
+    if !matches!(window.label(),"manager"|"library"){return Err("仅设置可以卸载工具".into())}
     let app=window.app_handle().clone();
     let root=crate::runtime_paths::data(&app)?;
     let result=tauri::async_runtime::spawn_blocking(move||uninstall(&root,id,expected_revision)).await.map_err(|e|e.to_string())?;
@@ -221,7 +221,7 @@ pub async fn tools_uninstall(window:tauri::WebviewWindow,id:ToolId,expected_revi
 }
 
 fn uninstall(root:&Path,id:ToolId,expected:u64)->Result<ToolRecord,String>{
-    if id==ToolId::Arke{return Err("外部工具请使用移除入口；程序与数据保留".into())}
+    if matches!(id,ToolId::Arke|ToolId::Bookmarks){return Err("外部工具请使用移除入口；程序与数据保留".into())}
     let _operation=INSTALL.lock().map_err(|e|e.to_string())?;
     let record=crate::storage::update_tool_dir(root,id,expected,Change::BeginRemoval)?;
     let hash=match record.installed_sha256{
@@ -266,7 +266,7 @@ fn uninstall(root:&Path,id:ToolId,expected:u64)->Result<ToolRecord,String>{
 #[tauri::command]
 pub async fn tools_set_enabled(window: tauri::WebviewWindow, id: ToolId, enabled: bool,
     expected_revision: u64, clear_revision: Option<u64>) -> Result<ToolRecord,String> {
-    if window.label() != "manager" {return Err("仅设置可以启停工具".into())}
+    if !matches!(window.label(),"manager"|"library") {return Err("仅设置可以启停工具".into())}
     let app=window.app_handle().clone();
     let root=crate::runtime_paths::data(&app)?;
     let work_app=app.clone();
@@ -275,8 +275,9 @@ pub async fn tools_set_enabled(window: tauri::WebviewWindow, id: ToolId, enabled
         let current=crate::storage::tool_record_dir(&root,id)?;
         if current.revision!=expected_revision{return Err("工具配置已改变，请重新读取".into())}
         if id==ToolId::Arke{return crate::external_tools::set_enabled(&root,expected_revision,enabled)}
+        if id==ToolId::Bookmarks{if enabled{crate::bookmarks::for_record(&root,&current)?;}return crate::storage::update_tool_dir(&root,id,expected_revision,Change::Enabled(enabled))}
         if !enabled{return match id {
-            ToolId::Arke=>unreachable!(),
+            ToolId::Arke|ToolId::Bookmarks=>unreachable!(),
             ToolId::Ink=>crate::ink_windows::disable_plugin(&work_app,&root,expected_revision,clear_revision),
             ToolId::Notes=>crate::note_windows::disable_plugin(&work_app,&root,expected_revision)
         }}

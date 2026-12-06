@@ -6,16 +6,16 @@ const fs=require('node:fs');
 const source=fs.readFileSync(require('node:path').join(__dirname,'../ui/manager.js'),'utf8');
 function fixture(invokeOverride){
  const saves=[],decodes=[];
- const submit={disabled:false};
- const form={elements:{name:{value:'测试能力'},prompt:{value:'测试处理指令'},cover:{disabled:false}},querySelector:()=>submit};
- const elements={content:{querySelector:()=>form},error:{},dismiss:{},heading:{},cancel:{}};
- const context={URLSearchParams,DOMException,location:{search:'?mode=add'},crypto:{randomUUID:()=> 'test-ability'},quickgenIcons:{x:''},
-  document:{getElementById:id=>elements[id]},
-  window:{__TAURI__:{core:{invoke:async(command,args)=>{if(invokeOverride)await invokeOverride(command,args);if(command==='load_config')return {abilities:[]};if(command==='add_ability')saves.push(args);}}}},
+ const {document}=new (require('../node_modules/jsdom').JSDOM)('<header><span id="heading"></span><button id="dismiss"></button></header><main id="content"></main><p id="error"></p>').window;
+ const elements={error:document.getElementById('error')};
+ const context={URLSearchParams,DOMException,location:{search:'?mode=add'},crypto:{randomUUID:()=> 'test-ability'},quickgenIcons:{x:'',plus:'','wand-sparkles':'','image-plus':''},document,
+  window:{addEventListener(){},__TAURI__:{core:{invoke:async(command,args)=>{if(invokeOverride)await invokeOverride(command,args);if(command==='load_config')return {abilities:[]};if(command==='add_ability')saves.push(args);}}}},
   FileReader:class{readAsDataURL(file){this.result='data:'+file.type+';base64,'+file.name;this.onload()}},
   Image:class{decode(){return new Promise((resolve,reject)=>decodes.push({resolve,reject,src:this.src}))}}
  };
+ vm.runInNewContext(fs.readFileSync(require('node:path').join(__dirname,'../ui/preset-parameters.js'),'utf8'),context);
  vm.runInNewContext(source,context);
+ const form=document.querySelector('form');form.elements.name.value='测试能力';form.elements.prompt.value='测试处理指令';
  const select=file=>form.elements.cover.onchange({target:{files:file?[file]:[]}});
  const flush=async()=>{for(let i=0;i<5;i++)await Promise.resolve()};
  return {saves,decodes,select,flush,submit:()=>form.onsubmit({preventDefault(){}}),form,elements};

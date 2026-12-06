@@ -1,14 +1,16 @@
 {
   "name": "quickgen-desktop",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "private": true,
   "scripts": {
-    "dev": "node scripts/build-note-editor.mjs && tauri dev",
-    "build": "node scripts/build-note-editor.mjs && tauri build --no-bundle",
+    "dev": "tauri dev",
+    "build": "tauri build --no-bundle",
+    "build:ink": "node scripts/build-official-tools.mjs --tool=ink",
+    "build:notes": "node scripts/build-note-editor.mjs && node scripts/build-official-tools.mjs --tool=notes",
     "build:editor": "node scripts/build-note-editor.mjs",
     "info": "tauri info",
     "test": "cargo test --manifest-path src-tauri/Cargo.toml --release",
-    "build:installer": "node scripts/build-note-editor.mjs && tauri build --bundles nsis"
+    "build:installer": "tauri build --bundles nsis"
   },
   "devDependencies": {
     "@tauri-apps/cli": "2.12.4",

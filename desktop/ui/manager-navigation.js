@@ -12,7 +12,7 @@ window.quickgenManagerNavigation={create({content,heading,back,message,invoke,on
   const clearError=previous=>{if(scope.alive&&message.textContent===String(previous))message.textContent='';};
   const context={root,invoke:call,fail,clearError,active:()=>scope.alive,onDispose:fn=>scope.cleanup.push(fn),push:next=>push(next),back:()=>pop()};
   scope.page=page;
-  try{await call('manager_page_size',{compact:page.title==='预设库'});await page.mount(context);}catch(error){fail(error);}
+  try{await call('manager_page_size',{compact:page.compact===true});await page.mount(context);}catch(error){fail(error);}
  }
  function push(page){if(current)stack.push({page:current.page,focus:document.activeElement?.id});return render(page);}
  async function pop(){const previous=stack.pop();if(!previous){if(onRootBack)await onRootBack();return;}await render(previous.page);if(previous.focus)document.getElementById(previous.focus)?.focus();}

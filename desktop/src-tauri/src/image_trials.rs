@@ -113,6 +113,7 @@ impl ResourceService {
             capability: capability.clone(), parameters: options.clone(), cover_resource_id: None,
         };
         let request = TaskRequest {
+            preset_version: None,
             schema_version: 1, submission_id, batch_id: None, preset_id: preset.id.clone(),
             capability, inputs: vec![ResourceRef{role:"source".into(),resource_id}], parameters: options,
         };

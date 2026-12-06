@@ -5,43 +5,33 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const desktop = fileURLToPath(new URL('../', import.meta.url));
-const output = process.argv[2];
-// Online 1.0.6 changes the ink document title; immutable approved offline packages stay unchanged.
-const online = process.argv.includes('--online');
+const cliArgs = process.argv.slice(2).filter(arg => arg !== '--online');
+const target = cliArgs[0]?.startsWith('--tool=') ? cliArgs.shift().slice(7) : undefined;
+const [output] = cliArgs;
+if (cliArgs.length !== 1) throw new Error('Expected one absolute output directory');
 if (!output || !path.isAbsolute(output)) throw new Error('An absolute package output directory is required');
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
-const definitions = {
-  ink: {
-    entry: 'ink.html',
-    panel: {label: '画笔', icon: 'pencil', action: 'toggle', contextAction: 'clear'},
-    actions: ['toggle', 'clear', 'color', 'width'],
-    services: ['theme', 'ink-session'],
-    shortcut: {action: 'ink', modifiers: 1, key: 87},
-    files: ['ink.html', 'ink.css', 'ink.js', 'ink-colors.js', 'ink-geometry.js', 'ink-tools.css',
-      'pencil-cursor.png', 'pencil-eraser-cursor.png', 'pencil-grip-cursor.png'],
-  },
-  notes: {
-    entry: 'note.html',
-    panel: {label: '便签', icon: 'sticky-note', action: 'overview', contextAction: 'create'},
-    actions: ['overview', 'create', 'focus-recent'],
-    services: ['theme', 'notes'],
-    shortcut: {action: 'note', modifiers: 1, key: 83},
-    files: ['note.html', 'note.css', 'note.js', 'note-appearance.css', 'note-appearance.js',
-      'note-editor.bundle.js', 'note-editor.css', 'note-icons.js', 'notes-overview.js', 'board-notes.css', 'notes-panel.html', 'notes-panel.js', 'notes-panel.css'],
-  },
-};
+const supported = ['ink', 'notes'];
+if (target !== undefined && !supported.includes(target)) {
+  throw new Error('Expected ink or notes as the package target');
+}
 // Paths in the package are flat. Dependencies used by the rich editor travel with it.
 const licenses = path.join(desktop, 'ui/vendor/licenses');
-const editorLicenses = fs.readdirSync(licenses).filter(name => name.endsWith('.txt') && !name.startsWith('arke')).sort();
 const catalog = [];
 fs.mkdirSync(output, {recursive: true});
-for (const [id, {entry, files, panel, actions, services, shortcut}] of Object.entries(definitions)) {
-  const paths = files.map(name => [name, path.join(desktop, 'ui', name)]);
+for (const id of target === undefined ? supported : [target]) {
+  const manifest = JSON.parse(fs.readFileSync(path.join(desktop, 'plugins', id, 'manifest.json'), 'utf8'));
+  const {files, ...metadata} = manifest;
+  if (metadata.id !== id) throw new Error('Plugin manifest identity mismatch');
+  const paths = files.map(file => typeof file === 'string'
+    ? [file, path.join(desktop, 'ui', file)]
+    : [file.name, path.join(desktop, 'plugins', id, file.source)]);
   if (id === 'notes') {
+    const editorLicenses = fs.readdirSync(licenses).filter(name => name.endsWith('.txt') && !name.startsWith('arke')).sort();
     for (const name of editorLicenses) paths.push(['license-' + name, path.join(licenses, name)]);
   }
   const assets = paths.map(([name, source]) => ({name, bytes: fs.readFileSync(source)}));
-  if(online && id==='ink'){
+  if(id==='ink'){
     const document=assets.find(asset=>asset.name==='ink.html');
     document.bytes=Buffer.from(document.bytes.toString('utf8').replace('<title>QuickGen ·','<title>TempKit ·'));
   }
@@ -56,7 +46,6 @@ for (const [id, {entry, files, panel, actions, services, shortcut}] of Object.en
     ];
     assets.push({name:'panel-options.json', bytes:Buffer.from(JSON.stringify(options))});
   }
-  const metadata = {id, version: id === 'ink' ? (online?'1.0.6':'1.0.5') : '1.0.4', hostApi: 1, entry, contributions: {panel, actions, services, shortcut}};
   const bytes = Buffer.from(JSON.stringify({...metadata,
     files: assets.map(({name, bytes}) => ({name, data: bytes.toString('base64')})),
   }));

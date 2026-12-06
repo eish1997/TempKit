@@ -1,6 +1,6 @@
 'use strict';
 window.quickgenImageBindingSettings={async mount(content,invoke,fail,options={}){
- content.innerHTML='<form><label>面板预设<select name="preset" required></select></label><label>已验证连接<select name="connection" required></select></label><label>准确模型 ID<input name="model" required maxlength="256" spellcheck="false"></label><label>尺寸（可留空）<input name="size" maxlength="256" placeholder="按渠道说明填写"></label><label>质量（可留空）<input name="quality" maxlength="256" placeholder="按渠道说明填写"></label><label>返回方式<select name="format"><option value="">使用服务默认值</option><option value="b64_json">Base64 图片</option><option value="url">图片地址</option></select></label><p>保存只绑定模型，不调用生图。尺寸、质量须符合渠道说明；模型列表可见不代表已支持图片编辑。</p><div class="actions"><button type="button" id="binding-back">返回连接</button><button type="button" id="binding-remove" disabled>解除模型绑定</button><button type="submit">保存绑定</button></div><p id="binding-status" role="status"></p><button type="button" id="binding-retry" hidden>重新读取已保存配置</button><div id="binding-conflict" hidden><details><summary>查看暂存的旧草稿</summary><pre id="binding-old-draft"></pre></details><button type="button" id="binding-keep-host">保留最新配置，放弃旧草稿</button><button type="button" id="binding-apply-draft">将旧草稿应用到当前配置（尚未保存）</button></div></form>';
+ content.innerHTML='<form><label>面板预设<select name="preset" required></select></label><label>已验证连接<select name="connection" required></select></label><label>模型 ID<input placeholder="选择或输入模型 ID" name="model" required maxlength="256" spellcheck="false"></label><label>尺寸<input name="size" maxlength="256" placeholder="使用渠道默认值"></label><label>质量<input name="quality" maxlength="256" placeholder="使用渠道默认值"></label><label>返回方式<select name="format"><option value="">使用服务默认值</option><option value="b64_json">Base64 图片</option><option value="url">图片地址</option></select></label><div class="actions"><button type="button" id="binding-back">返回连接</button><button type="button" id="binding-remove" disabled>解除模型绑定</button><button type="submit">保存绑定</button></div><p id="binding-status" role="status"></p><button type="button" id="binding-retry" hidden>重新读取已保存配置</button><div id="binding-conflict" hidden><details><summary>查看暂存的旧草稿</summary><pre id="binding-old-draft"></pre></details><button type="button" id="binding-keep-host">保留最新配置，放弃旧草稿</button><button type="button" id="binding-apply-draft">将旧草稿应用到当前配置（尚未保存）</button></div></form>';
 
  const form=content.querySelector('form'),status=content.querySelector('#binding-status'),button=form.querySelector('[type=submit]'),remove=content.querySelector('#binding-remove'),retry=content.querySelector('#binding-retry'),conflict=content.querySelector('#binding-conflict'),oldDraft=content.querySelector('#binding-old-draft'),apply=content.querySelector('#binding-apply-draft'),keep=content.querySelector('#binding-keep-host');
  const draft=options.draft||{},keys=['connection','model','size','quality','format'];
@@ -11,7 +11,7 @@ window.quickgenImageBindingSettings={async mount(content,invoke,fail,options={})
  const values=()=>Object.fromEntries(keys.map(k=>[k,form.elements[k].value]));
  const fill=v=>{for(const k of keys)form.elements[k].value=v[k]||'';};
  let alive=true,sequence=0,busy=false,loaded=false,current=null,base=null,saved=null,connections=[],cards=[],review=false,confirming=false;
- function controls(){button.disabled=!alive||busy||review||!loaded||!current||!connections.some(row=>row.id===form.elements.connection.value&&row.status==='ready');remove.disabled=!alive||busy||review||!loaded||confirming||!current?.imageBinding;form.elements.preset.disabled=busy||!!options.presetId;apply.disabled=busy||!loaded;keep.disabled=busy||!loaded;retry.disabled=busy;for(const key of keys)form.elements[key].disabled=busy||!loaded||review;}
+ function controls(){remove.hidden=!!options.presetId&&!current?.imageBinding;button.disabled=!alive||busy||review||!loaded||!current||!connections.some(row=>row.id===form.elements.connection.value&&row.status==='ready');remove.disabled=!alive||busy||review||!loaded||confirming||!current?.imageBinding;form.elements.preset.disabled=busy||!!options.presetId;apply.disabled=busy||!loaded;keep.disabled=busy||!loaded;retry.disabled=busy;for(const key of keys)form.elements[key].disabled=busy||!loaded||review;}
  function capture(){if(loaded&&current&&!review){if(same(values(),saved)&&!draft.uncertain){delete draft.values;delete draft.baseline;}else{draft.values=copy(values());draft.baseline=copy(base);}}}
  function clearDraft(){delete draft.values;delete draft.baseline;delete draft.uncertain;delete draft.attempt;delete draft.pending;review=false;conflict.hidden=true;}
  if(options.onDispose)options.onDispose(()=>{capture();alive=false;sequence++;});
@@ -29,7 +29,7 @@ window.quickgenImageBindingSettings={async mount(content,invoke,fail,options={})
    if(card.imageBinding){const binding=await invoke('gateway_image_binding',{reference:card.imageBinding});if(!alive||ticket!==sequence)return;fill({connection:binding.capability.reference.connection_id,model:binding.policy.model,size:card.imageParameters?.size,quality:card.imageParameters?.quality,format:binding.policy.response_format});}
    if(!alive||ticket!==sequence)return;
    loaded=true;saved=copy(values());retry.hidden=true;
-   status.textContent=card.imageBinding?(connections.some(row=>row.id===form.elements.connection.value&&row.status==='ready')?'已配置真实模型。':'原连接未验证或已撤销，可选择其他连接或解除绑定。'):'未绑定模型；当前使用模拟执行。';
+   status.textContent=card.imageBinding?(connections.some(row=>row.id===form.elements.connection.value&&row.status==='ready')?'已配置真实模型。':'原连接未验证或已撤销，可选择其他连接或解除绑定。'):'未绑定模型。';
    if(draft.uncertain&&draft.attempt&&((draft.attempt.kind==='unbind'&&!card.imageBinding)||(draft.attempt.kind==='bind'&&same(saved,draft.attempt.values)))){clearDraft();status.textContent='已核对宿主：当前保存值与上次操作一致。';}
    else if(draft.values){
     if(draft.uncertain||!same(draft.baseline,base))showReview(draft.uncertain?'上次操作结果未确认；已重新读取最新保存值。旧草稿已暂存，请核对后明确选择是否重新应用。':'配置冲突：已显示最新保存值。旧草稿已暂存，只有明确选择才会重新应用。');
@@ -50,6 +50,7 @@ window.quickgenImageBindingSettings={async mount(content,invoke,fail,options={})
    cards=(config.abilities||[]).filter(card=>!options.presetId||card.id===options.presetId);connections=rows;
    form.elements.preset.innerHTML='';form.elements.connection.innerHTML='';
    for(const card of cards)add(form.elements.preset,card.id,card.name+(card.imageBinding?' · 已绑定':''));
+   if(!connections.length)add(form.elements.connection,'','尚无连接');
    for(const c of connections)add(form.elements.connection,c.id,(c.account_id?c.account_id+' · '+c.base_url:c.id)+(c.status==='ready'?'':' · 未验证或已撤销'));
    form.elements.preset.value=options.presetId||cards[0]?.id||'';await show();
   }catch(error){if(alive){status.textContent='已保存配置读取失败，禁止提交；请重试读取。旧草稿仍保留。';retry.hidden=false;fail(error);}}
@@ -84,7 +85,10 @@ window.quickgenImageBindingSettings={async mount(content,invoke,fail,options={})
  if(options.presetId&&alive){
   form.elements.preset.closest('label').hidden=true;content.querySelector('#binding-back').hidden=true;
   const name=document.createElement('h2');name.textContent=current?.name||'预设不存在';form.prepend(name);
-  const parameters=document.createElement('fieldset'),legend=document.createElement('legend');legend.textContent='生成参数';parameters.append(legend);for(const key of ['size','quality'])parameters.append(form.elements[key].closest('label'));form.insertBefore(parameters,form.querySelector('.actions'));
-  const advanced=document.createElement('details'),summary=document.createElement('summary');summary.textContent='高级选项';advanced.append(summary,form.elements.format.closest('label'));form.insertBefore(advanced,form.querySelector('.actions'));
+  form.className='preset-binding-form';
+  const advanced=document.createElement('details'),summary=document.createElement('summary');
+  summary.textContent='高级参数';
+  advanced.append(summary,...['size','quality','format'].map(key=>form.elements[key].closest('label')));
+  form.insertBefore(advanced,form.querySelector('.actions'));
  }
 }};

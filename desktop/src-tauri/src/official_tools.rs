@@ -103,6 +103,12 @@ pub(crate) fn catalog_entries() -> Result<serde_json::Value, String> {
         }));
     }
     entries.insert("arke".into(),serde_json::json!({"version":crate::external_tools::VERSION,"kind":"external","panel":{"label":"Arke 文件管理","icon":"folder-open"}}));
+    entries.insert("bookmarks".into(),serde_json::json!({"version":"0.1.0","kind":"companion","panel":{"label":"桌面收藏","icon":"bookmark"}}));
+    let descriptions: BTreeMap<String,String> = serde_json::from_str(include_str!("../tool-descriptions.json"))
+        .map_err(|_| "本地工具用途目录无效")?;
+    for (id, entry) in &mut entries {
+        entry["description"] = serde_json::json!(descriptions.get(id).ok_or("缺少本地工具用途")?);
+    }
     Ok(entries.into())
 }
 
@@ -168,7 +174,7 @@ pub(crate) fn compatible_approval(item: &Approved) -> bool {
 
 #[tauri::command]
 pub fn tools_inspect_package(window: tauri::WebviewWindow, bytes: Vec<u8>) -> Result<PackageInfo, String> {
-    if window.label() != "manager" {
+    if !matches!(window.label(),"manager"|"library") {
         return Err("仅设置可以检查本地工具包".into());
     }
     Ok(verify(&bytes)?.info)
@@ -210,7 +216,8 @@ mod tests {
     #[test]
     fn official_tool_catalog_has_only_safe_flat_file_names() {
         let catalog: Vec<Approved> = serde_json::from_str(CATALOG).unwrap();
-        assert_eq!(catalog.len(), 6);
+        assert_eq!(catalog.len(), 10);
+        assert_eq!(catalog.iter().filter(|p| p.files.contains_key("panel-actions.json")).count(), 4);
         for package in catalog {
             assert!(package.files.contains_key(&package.entry));
             assert!(package.files.keys().all(|name| safe_name(name)));
@@ -221,3 +228,4 @@ mod tests {
         assert!(verify(br#"{"id":"ink","version":"1.0.0"}"#).is_err());
     }
 }
+impl Contributions { pub(crate) fn panel_context_action(&self) -> &str { &self.panel.context_action } }

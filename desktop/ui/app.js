@@ -118,7 +118,7 @@ async function openManager(mode){
   // Native creation can finish after the main panel has already collapsed.
   // Prepare hidden, then show only while this opening request remains current.
   await invoke('open_manager',{mode});
-  if(opened&&request===managerGeneration)await invoke('show_manager');
+  if(mode!=='library'&&opened&&request===managerGeneration)await invoke('show_manager');
  }catch(e){if(request===managerGeneration)error(e)}finally{openingManager=false}
 }
 $('add').onclick=()=>openManager('add');$('library').onclick=()=>openManager('library');

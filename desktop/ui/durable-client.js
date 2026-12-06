@@ -31,6 +31,13 @@
     if(!this.current)this.current=await this.invoke('scene_snapshot');
     if(!this.current)throw Error('Scene not initialized');
     const scene=structuredClone(this.current);apply(scene);
+    // A placement may already have committed the local delta. Recheck the
+    // host revision before skipping this redundant save.
+    if(apply.changed&&JSON.stringify(scene)===JSON.stringify(this.current)){
+     const latest=await this.invoke('scene_snapshot');
+     if(latest.revision===this.current.revision)return structuredClone(this.current);
+     this.current=latest;continue;
+    }
     try{this.current=await this.invoke('scene_save',{revision:this.current.revision,scene});return structuredClone(this.current)}
     catch(error){if(!String(error).includes('scene_version_conflict'))throw error;this.current=await this.invoke('scene_snapshot');}
    }
@@ -49,17 +56,19 @@
  }
  function sceneDelta(before,after){
   const equal=(a,b)=>JSON.stringify(a)===JSON.stringify(b),changes=[];
+  const collections=['items','jobs','presetNodes','flowEdges'];
   for(const key of Object.keys(after)){
-   if(['revision','resourceSchemaVersion','items','jobs'].includes(key))continue;
+   if(key==='revision'||key==='resourceSchemaVersion'||collections.includes(key))continue;
    if(!equal(before[key],after[key]))changes.push(scene=>{scene[key]=structuredClone(after[key]);});
   }
-  for(const key of ['items','jobs']){
+  for(const key of collections){
+   if(!Object.hasOwn(after,key))continue;
    const old=new Map((before[key]||[]).map(item=>[item.id,item])),next=new Map((after[key]||[]).map(item=>[item.id,item]));
-   for(const [id] of old)if(!next.has(id))changes.push(scene=>{scene[key]=scene[key].filter(item=>item.id!==id)});
+   for(const [id] of old)if(!next.has(id))changes.push(scene=>{if(scene[key])scene[key]=scene[key].filter(item=>item.id!==id)});
    for(const [id,item] of next){
-    if(!old.has(id)){changes.push(scene=>{if(!scene[key].some(row=>row.id===id))scene[key].push(structuredClone(item))});continue;}
+    if(!old.has(id)){changes.push(scene=>{const rows=scene[key]??=[];if(!rows.some(row=>row.id===id))rows.push(structuredClone(item))});continue;}
     const fields=Object.keys(item).filter(field=>!equal(old.get(id)[field],item[field]));
-    if(fields.length)changes.push(scene=>{const row=scene[key].find(row=>row.id===id);if(row)for(const field of fields)row[field]=structuredClone(item[field]);});
+    if(fields.length)changes.push(scene=>{const row=scene[key]?.find(row=>row.id===id);if(row)for(const field of fields)row[field]=structuredClone(item[field]);});
    }
   }
   const apply=scene=>{for(const change of changes)change(scene);const ids=new Set(scene.items.map(item=>item.id));scene.selection=scene.selection.filter(id=>ids.has(id));if(scene.selected&&!ids.has(scene.selected))scene.selected=null;};apply.changed=changes.length>0;return apply;

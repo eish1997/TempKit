@@ -20,9 +20,13 @@ impl ImageProtocol {
  }
  pub fn is_legacy(&self)->bool { *self==Self::OpenaiEdit }
  pub fn revision_prefix(self)->&'static [u8] {
-  match self {Self::OpenaiEdit=>b"openai-image-edit-v1\0",Self::SeedreamSingle=>b"seedream-single-v1\0",Self::GeminiImageChat=>b"gemini-image-chat-v1\0"}
+  match self {Self::OpenaiEdit=>b"openai-image-edit-v1\0",Self::SeedreamSingle=>b"seedream-single-v1\0",Self::GeminiImageChat=>b"gemini-image-chat-ordered-references-v3\0"}
  }
  pub fn build(self,policy:&ImageEditPolicy,parameters:&Parameters,mime:&str,image:&[u8],boundary:&str)->Result<EditBody,String>{
+  self.build_with_reference(policy,parameters,mime,image,boundary,&[])
+ }
+ pub fn build_with_reference(self,policy:&ImageEditPolicy,parameters:&Parameters,mime:&str,image:&[u8],boundary:&str,references:&[(&str,&[u8])])->Result<EditBody,String>{
+  if !references.is_empty()&&self!=Self::GeminiImageChat{return Err("当前通道不支持附加参考图".into())}
   if self==Self::OpenaiEdit{return build_edit(policy,parameters,mime,image,boundary)}
   let fields=edit_fields(policy,parameters)?;
   if !policy.qualities.is_empty() || image.is_empty() || image.len() as u64>crate::resources::MAX_BYTES || !matches!(mime,"image/png"|"image/jpeg"|"image/webp"){
@@ -32,9 +36,17 @@ impl ImageProtocol {
    if !policy.sizes.is_empty()||policy.response_format.is_some(){return Err("Gemini Chat uses the model's default image size and output format".into())}
    let prompt=fields.iter().find(|(name,_)|*name=="prompt").ok_or("missing prompt")?.1;
    let output_limit=if policy.model.starts_with("gemini-3-pro-image"){1280}else{2048};
-   let body=serde_json::json!({"model":policy.model,"n":1,"max_tokens":output_limit,"stream":false,"messages":[
+   let mut body=serde_json::json!({"model":policy.model,"n":1,"max_tokens":output_limit,"stream":false,"messages":[
     {"role":"user","content":[{"type":"text","text":prompt},{"type":"image_url","image_url":{"url":format!("data:{mime};base64,{}",base64::engine::general_purpose::STANDARD.encode(image))}}]}
    ]});
+   if !references.is_empty(){
+    let content=body["messages"][0]["content"].as_array_mut().ok_or("invalid image message")?;
+    content.insert(1,serde_json::json!({"type":"text","text":"图1：用户输入的待修改原图。"}));
+    for (i,(mime,bytes)) in references.iter().enumerate(){
+     content.push(serde_json::json!({"type":"text","text":format!("图{}：预设参考图。",i+2)}));
+    content.push(serde_json::json!({"type":"image_url","image_url":{"url":format!("data:{mime};base64,{}",base64::engine::general_purpose::STANDARD.encode(bytes))}}));
+    }
+   }
    return Ok(EditBody{protocol:self,content_type:"application/json".into(),bytes:serde_json::to_vec(&body).map_err(|_|"invalid image chat request")?});
   }
   let mut body=serde_json::json!({
