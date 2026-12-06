@@ -65,9 +65,9 @@
   </defs>
 
   <!-- QuickGen adaptation: smooth vector contour beneath the original official artwork.
-       6.8px centered stroke leaves a 3.4px exterior edge after the original fills cover it. -->
+       4px centered stroke leaves a 2px exterior edge after the original fills cover it. -->
   <g transform="translate(-12 -10.75) scale(1.25)">
-    <g fill="none" stroke="#151412" stroke-width="6.8" stroke-linejoin="round" stroke-linecap="round">
+    <g fill="none" stroke="#151412" stroke-width="4" stroke-linejoin="round" stroke-linecap="round">
       <path d="M30 51 H82 Q88 51 92 56 L100 67 H172 Q186 67 186 81 V184 Q186 198 172 198 H30 Q16 198 16 184 V65 Q16 51 30 51 Z" vector-effect="non-scaling-stroke"/>
       <path d="M74 198
          C106 127.4 143.3 86.1 181.3 69.5

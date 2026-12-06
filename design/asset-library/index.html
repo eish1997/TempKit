@@ -1,0 +1,31 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>TempKit · 本地资产库原型</title>
+<link rel="stylesheet" href="../../desktop/ui/radii.css"><link rel="stylesheet" href="../../desktop/ui/manager.css">
+<style>
+body{display:grid;place-items:center;background:#393c3d;border:0;padding:12px}main,dialog{width:min(600px,95vw);padding:14px;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:var(--ui-radius)}main{width:min(246px,90vw)}header{height:26px}header strong{font-size:14px}dialog.library-editor{width:min(800px,95vw);max-height:90vh;overflow:auto;box-shadow:0 12px 35px #0003}.searchbar{display:flex;align-items:center;gap:5px;margin:10px 0}nav span{margin-left:auto;color:var(--muted)}.searchbar input{height:29px}.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:6px}.card{display:grid;gap:5px;background:var(--surface);border:1px solid var(--border);border-radius:var(--ui-radius);overflow:hidden;min-width:0}.face{display:flex;align-items:flex-end;justify-content:flex-start;position:relative;text-align:left;white-space:normal;height:74px;border:0;color:white;background:linear-gradient(140deg,#424446,#252627);padding:7px}.face img.cover{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}.face b{position:relative;text-shadow:0 1px 4px black}.face .symbol{align-self:flex-start;position:absolute;left:9px;top:8px}.symbol svg,.symbol img{width:24px;height:24px}.meta{display:flex;align-items:center;justify-content:space-between;padding:0 6px 5px;color:var(--muted)}.pin{padding:2px 4px;border:0;background:transparent}.pin[aria-pressed=true]{color:var(--text);background:var(--hover,var(--border))}.pin svg{height:13px}#mini{grid-template-columns:repeat(2,1fr)}#mini .face{border-radius:var(--ui-radius)}button:focus-visible{outline:2px solid var(--text);outline-offset:-2px}
+
+.tags{display:flex;gap:4px;flex-wrap:wrap;padding:0 6px 5px}.chip{max-width:100%;overflow:hidden;text-overflow:ellipsis;display:block;font-size:10px;padding:2px 5px;color:var(--muted);background:transparent}.chip:hover{color:var(--text);background:var(--surface)}#active-tag{margin-bottom:8px}#active-tag[hidden]{display:none}
+#preset-types{align-items:center;color:var(--muted)}#preset-types[hidden]{display:none}
+.tags{align-items:center}.tag-add{width:19px;height:19px;padding:2px;color:var(--muted);background:transparent}.tag-add svg{width:12px;height:12px}.tags .tag-input{width:74px;max-width:100%;height:21px;padding:1px 4px}
+#cards{display:flex;flex-wrap:wrap;align-content:start;gap:6px}
+#cards .card{position:relative;display:block;background:var(--surface);border:0;color:white;isolation:isolate}
+.card .face{position:absolute;inset:0;width:100%;height:100%;border-radius:inherit}
+.card .face:after{content:"";position:absolute;inset:30% 0 0;background:linear-gradient(transparent,#000b);pointer-events:none}
+.card .symbol{inset:0;position:absolute;display:grid;place-items:center}
+.card .symbol svg,.card .symbol img{width:42%;height:42%;opacity:.82}
+.card .caption{position:absolute;bottom:0;left:0;right:0;padding:7px;pointer-events:none}
+.caption b{display:block;margin-bottom:4px;text-shadow:0 1px 3px #0008;font-size:12px}
+.caption .tags{padding:0;max-height:48px;overflow:auto;pointer-events:auto}
+.caption .chip,.caption .tag-add,.card .pin,.card .meta{background:#171717a8;color:#fff;border:0}
+.card .meta,.card .pin{position:absolute;top:6px;border-radius:var(--ui-radius);padding:3px 5px}
+.card .meta{left:6px;font-size:10px;pointer-events:none}.card .pin{right:6px}.card .pin[aria-pressed=false]{opacity:0}
+.card:hover .pin,.card:focus-within .pin{opacity:1}
+#library :is(input,textarea,select):focus-visible{border-color:var(--muted);outline:1px solid var(--muted);outline-offset:-1px}
+@media(forced-colors:active){#library :is(input,textarea,select):focus-visible{outline:2px solid Highlight;outline-offset:-2px}}
+</style>
+<main><header><strong>TempKit</strong><button id="open">资产库</button></header><div id="mini" class="cards"></div></main>
+<dialog class="library-editor" id="library" aria-labelledby="title"><header><strong id="title">资产库</strong><button id="close" aria-label="关闭资产库">关闭</button></header>
+<div class="searchbar"><input type="search" id="search" aria-label="搜索资产" placeholder="搜索名称、用途或标签"></div>
+<nav class="tool-library-toolbar" aria-label="分类"><button data-type="全部">全部</button><button data-type="预设">预设</button><button data-type="工具">工具</button><button data-type="面板中">面板中</button><span id="count"></span></nav>
+<div id="preset-types" class="tool-library-toolbar" role="group" aria-label="预设类型" hidden></div>
+<button id="active-tag" hidden></button><div id="cards" class="cards"></div><p class="tool-catalog-status" id="empty" hidden>没有匹配的资产</p></dialog>
+<script src="../../desktop/ui/icons.js"></script><script src="library.js"></script></html>

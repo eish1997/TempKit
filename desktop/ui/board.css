@@ -89,22 +89,26 @@ body.desktop-mode .board-image figure,body.desktop-mode .board-image.selected fi
 
 #dock[data-edge] #panel-bottom-tools #arke-entry{position:absolute;left:72px;bottom:2px;width:30px;height:32px;color:var(--muted)}
 #arke-entry:hover{background:var(--hover);color:var(--text)}
-#dock[data-edge] #panel-bottom-tools[data-tool-order] #notes-entry,#dock[data-edge] #panel-bottom-tools[data-tool-order] #ink-entry,#dock[data-edge] #panel-bottom-tools[data-tool-order] #arke-entry{left:var(--tool-left)}
-#dock[data-edge] #panel-bottom-tools[data-tool-order] #notes-entry{width:36px;bottom:calc(-9px + var(--tool-rise))}
-#panel-bottom-tools[data-tool-order] .note-stack-icon{transform:none}
-#dock[data-edge] #panel-bottom-tools[data-tool-order] #ink-entry{bottom:calc(-4px + var(--tool-rise))}
-#dock[data-edge] #panel-bottom-tools[data-tool-order] #arke-entry{bottom:calc(-2px + var(--tool-rise))}
-
-/* Outline the vector geometry itself: retain subpixel antialiasing at small sizes. */
-#dock[data-edge] #panel-bottom-tools #arke-entry{width:36px;height:40px;padding:0;bottom:calc(-2px + var(--tool-rise,0px));overflow:visible;background:transparent}
-#arke-entry .arke-brand-icon{display:block;flex-shrink:0;width:44.117647px;height:44.117647px;max-width:none;object-fit:contain;pointer-events:none}
-#panel-bottom-tools #notes-entry .note-stack-icon{scale:1.02;transform-origin:50% 50%;filter:none}
-#panel-bottom-tools #notes-entry .note-stack-icon i{border:3.325px solid #151412;box-shadow:none;border-radius:2.8px}
+/* A common slot keeps the tools aligned when reordered or wrapped. */
+#dock[data-edge] #panel-bottom-tools[data-tool-order] :is(#notes-entry,#ink-entry,#arke-entry,#bookmarks-entry){
+ position:absolute;left:var(--tool-left);bottom:var(--tool-rise,0px);width:var(--tool-width);height:var(--tool-width);
+ display:grid;place-items:center;padding:0;background:transparent;overflow:visible
+}
+#panel-bottom-tools[data-tool-order] #notes-entry .note-stack-icon{width:36px;height:34px;transform:none;filter:none}
+#panel-bottom-tools #notes-entry .note-stack-icon i{width:26px;height:28px;top:3px;border:2px solid #151412;box-shadow:none;border-radius:2px}
+#panel-bottom-tools #notes-entry .note-stack-icon i:first-child{left:2px}
+#panel-bottom-tools #notes-entry .note-stack-icon .note-front{left:7px}
+#panel-bottom-tools[data-tool-order] #ink-entry .screen-pen-icon{
+ position:static;width:36px;height:36px;background-size:contain;transform:none
+}
+#panel-bottom-tools[data-tool-order] #ink-entry::before,#panel-bottom-tools[data-tool-order] #ink-entry::after{display:none}
+#panel-bottom-tools[data-tool-order] #ink-entry:hover .screen-pen-icon{transform:translateY(-2px)}
+#arke-entry .arke-brand-icon{display:block;width:34px;height:34px;max-width:none;object-fit:contain;pointer-events:none}
 #arke-entry:hover .arke-brand-icon{translate:0 -2px}
-@media(prefers-reduced-motion:reduce){#arke-entry:hover .arke-brand-icon{translate:none}}
-
-#dock[data-edge] #panel-bottom-tools[data-tool-order] #notes-entry,#dock[data-edge] #panel-bottom-tools[data-tool-order] #ink-entry,#dock[data-edge] #panel-bottom-tools[data-tool-order] #arke-entry{width:var(--tool-width)}
-#panel-bottom-tools[data-tool-order] #ink-entry .screen-pen-icon{left:calc(50% - 32px)}
+@media(prefers-reduced-motion:reduce){
+ #arke-entry:hover .arke-brand-icon{translate:none}
+ #panel-bottom-tools[data-tool-order] #ink-entry:hover .screen-pen-icon{transform:none}
+}
 
 /* Keep scaled image paint bounds stable: layout-offset moves leave stale edge
    pixels in WebView2. Individual translation precedes the existing image scale. */
@@ -152,5 +156,10 @@ body.notes-overview-mode #board-minimap{display:none}
 #abilities .ability.lifted{opacity:.48;cursor:grabbing}
 .preset-drag-preview{position:fixed;left:0;top:0;width:108px;height:68px;z-index:100;pointer-events:none;border-radius:6px;box-shadow:0 5px 16px #0005}
 
-#panel-bottom-tools #bookmarks-entry{position:absolute;left:var(--tool-left);bottom:calc(2px + var(--tool-rise,0px));width:32px;height:32px;color:var(--text)}
-#bookmarks-entry svg{width:22px;height:22px}
+#panel-bottom-tools #bookmarks-entry{position:absolute;left:var(--tool-left);bottom:calc(-2px + var(--tool-rise,0px));width:var(--tool-width,32px);height:40px;display:grid;place-items:center;padding:0;background:transparent}
+#bookmarks-entry .bookmark-pin{display:block;width:36px;height:36px;pointer-events:none;transition:transform .15s var(--ease)}
+#bookmarks-entry:is(:hover,:focus-visible) .bookmark-pin{transform:translateY(-2px)}
+@media(prefers-reduced-motion:reduce){#bookmarks-entry:is(:hover,:focus-visible) .bookmark-pin{transform:none}}
+#bookmark-list{position:fixed;z-index:42;display:grid;gap:2px;max-height:min(190px,32vh);overflow:auto;padding:5px;background:var(--bg);border:1px solid var(--border);border-radius:var(--radius);color:var(--muted)}
+#bookmark-list button{display:block;width:100%;height:28px;padding:3px 7px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left;color:var(--text)}
+#bookmark-list button:hover,#bookmark-list button:focus-visible{background:var(--hover)}

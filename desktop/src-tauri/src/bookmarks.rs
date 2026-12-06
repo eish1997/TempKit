@@ -63,3 +63,32 @@ pub async fn tools_launch_bookmarks(window:tauri::WebviewWindow)->Result<(),Stri
         Ok(())
     }).await.map_err(|e|e.to_string())?
 }
+#[tauri::command]
+pub async fn tools_bookmark_panel(window: tauri::WebviewWindow, action: String, id: Option<i64>) -> Result<serde_json::Value,String> {
+    use std::os::windows::process::CommandExt;
+    use std::process::{Command, Stdio};
+    static OPERATION: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    if window.label() != "main" || !matches!(action.as_str(), "list" | "pin" | "jump") ||
+        (action == "jump" && !id.is_some_and(|v| v > 0)) {
+        return Err("无效的收藏操作".into());
+    }
+    let root = crate::runtime_paths::data(window.app_handle())?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let _operation = if action == "list" { None } else {
+            Some(OPERATION.try_lock().map_err(|_| "上一次收藏操作仍在进行")?)
+        };
+        let record = crate::storage::tool_record_dir(&root, ToolId::Bookmarks)?;
+        if !record.enabled { return Err("桌面收藏尚未启用".into()); }
+        let mut command = Command::new(for_record(&root, &record)?);
+        command.arg("--data-dir").arg(root.join("bookmarks")).arg("--panel-action").arg(&action);
+        if let Some(key) = id { command.arg("--mark-id").arg(key.to_string()); }
+        let child = command.creation_flags(0x08000000).stdin(Stdio::null()).stdout(Stdio::piped())
+            .stderr(Stdio::null()).spawn().map_err(|e| e.to_string())?;
+        unsafe { let _ = windows::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow(child.id()); }
+        let output = child.wait_with_output().map_err(|e| e.to_string())?;
+        if !output.status.success() { return Err("收藏组件未能执行此操作，请检查是否已安装支持图钉的版本。".into()); }
+        let reply: serde_json::Value = serde_json::from_slice(&output.stdout).map_err(|_| "收藏组件未返回结果")?;
+        if reply["ok"] != true { return Err(reply["message"].as_str().unwrap_or("收藏未完成").to_owned()); }
+        Ok(reply)
+    }).await.map_err(|e| e.to_string())?
+}

@@ -275,10 +275,11 @@ function renderHint(row){
  syncNativeSoon();
 }
 function positionHint(){
- const el=$('panel-hint'),tools=$('ink-tools'),visibility=$('dock').hidden||panelMotion?.active?'hidden':'visible';el.style.visibility=visibility;tools.style.visibility=visibility;
- let panel=$('panel').getBoundingClientRect();el.style.width=Math.min(panel.width,innerWidth)+'px';tools.style.width=Math.min(Math.max(panel.width,316),innerWidth)+'px';const toolHeight=tools.hidden?0:tools.offsetHeight+6;
+ const el=$('panel-hint'),tools=$('ink-tools'),visibility=$('dock').hidden||panelMotion?.active?'hidden':'visible';el.style.visibility=visibility;tools.style.visibility=visibility;const saved=$('bookmark-list');saved.style.visibility=visibility;
+ let panel=$('panel').getBoundingClientRect();el.style.width=Math.min(panel.width,innerWidth)+'px';tools.style.width=Math.min(Math.max(panel.width,316),innerWidth)+'px';saved.style.width=el.style.width;const inkHeight=tools.hidden?0:tools.offsetHeight+6;const toolHeight=inkHeight+(saved.hidden?0:saved.offsetHeight+6);
  panelLayout?.setBottomInset(toolHeight+(el.hidden?0:el.offsetHeight+6));panel=$('panel').getBoundingClientRect();
  tools.style.left=Math.max(0,Math.min(panel.left,innerWidth-tools.offsetWidth))+'px';tools.style.top=Math.max(0,Math.min(panel.bottom+6,innerHeight-tools.offsetHeight))+'px';
+ saved.style.left=Math.max(0,Math.min(panel.left,innerWidth-saved.offsetWidth))+'px';saved.style.top=Math.max(0,Math.min(panel.bottom+inkHeight+6,innerHeight-saved.offsetHeight))+'px';
  el.style.left=Math.max(0,Math.min(panel.left,innerWidth-el.offsetWidth))+'px';el.style.top=Math.max(0,Math.min(panel.bottom+toolHeight+6,innerHeight-el.offsetHeight))+'px';
 }
 function offerUndo(note){
@@ -905,6 +906,7 @@ function refreshInkPlugin(){
 function syncExternalEntry(state){
  const bookmark=state.tools.bookmarks;
  $('bookmarks-entry').hidden=!bookmark?.enabled||!bookmark.entryVisible;
+ if($('bookmarks-entry').hidden&&!$('bookmark-list').hidden)closeBookmarkList();
  const record=state.tools.arke,entry=$('arke-entry');
  entry.hidden=!record?.enabled||!record.entryVisible;
  positionToolEntries();
@@ -917,18 +919,53 @@ function positionToolEntries(){
  if(!order.length){delete bar.dataset.toolOrder;bar.style.height='';syncNativeSoon();return;}
  // Slots include the visible artwork, not just the old 36px buttons. Keep the
  // settings button's space free on every row, and center each glyph in its slot.
- const widths={notes:44,ink:30,arke:44,bookmarks:32},gap=6,available=Math.max(44,bar.clientWidth-28);
+ const width=36,rowStep=width+2,available=Math.max(width,bar.clientWidth-28);
  let row=0,x=0;const positions=[];
- for(const id of order){const width=widths[id];if(x&&x+width>available){row++;x=0;}positions.push({id,row,x,width});x+=width+gap;}
- bar.dataset.toolOrder=order.join(',');bar.style.height=(40+row*54)+'px';
+ for(const id of order){if(x&&x+width>available){row++;x=0;}positions.push({id,row,x,width});x+=width;}
+ bar.dataset.toolOrder=order.join(',');bar.style.height=(width+2+row*rowStep)+'px';
  positions.forEach(({id,row:line,x,width},index)=>{const style=$(id+'-entry')?.style;if(!style)return;
   style.setProperty('--tool-position',index);style.setProperty('--tool-left',(2+x)+'px');
-  style.setProperty('--tool-width',width+'px');style.setProperty('--tool-rise',((row-line)*54)+'px');
+  style.setProperty('--tool-width',width+'px');style.setProperty('--tool-rise',((row-line)*rowStep)+'px');
  });
  syncNativeSoon();
 }
-$('bookmarks-entry').onclick=()=>trackBoardWork(invoke('tools_launch_bookmarks').then(()=>hints.clear('bookmarks-launch')).catch(error=>
- hints.set('bookmarks-launch',{priority:40,text:String(error),actionText:'重试',action:()=>$('bookmarks-entry').click()})));
+const pinEntry=$('bookmarks-entry'), bookmarkList=$('bookmark-list');
+let bookmarkRequest=0, pinBusy=false;
+function closeBookmarkList(){
+ bookmarkRequest++;bookmarkList.hidden=true;pinEntry.setAttribute('aria-expanded','false');syncNativeSoon();
+}
+async function bookmarkAction(action,id=null){
+ if(pinBusy||quitting)return;
+ pinBusy=true;closeBookmarkList();
+ const pending=action==='jump'?setTimeout(()=>hints.set('bookmark-recalling',{priority:20,text:'正在返回收藏位置…'}),350):null;
+ try{
+  const reply=await invoke('tools_bookmark_panel',{action,id});
+  notice(reply.message);
+ }catch(error){notice(String(error));}
+ finally{clearTimeout(pending);if(action==='jump')hints.clear('bookmark-recalling');pinBusy=false;}
+}
+pinEntry.onclick=()=>trackBoardWork(bookmarkAction('pin'));
+async function toggleBookmarkList(){
+ if(!bookmarkList.hidden){closeBookmarkList();return;}
+ const request=++bookmarkRequest;
+ bookmarkList.textContent='正在读取收藏…';bookmarkList.hidden=false;
+ pinEntry.setAttribute('aria-expanded','true');syncNativeSoon();
+ try{
+  const reply=await invoke('tools_bookmark_panel',{action:'list',id:null});
+  if(request!==bookmarkRequest)return;
+  bookmarkList.replaceChildren();
+  if(!reply.items.length)bookmarkList.textContent='还没有收藏';
+  for(const item of reply.items){
+   const button=document.createElement('button');button.type='button';button.textContent=item.title;
+   button.title=[item.title,item.error].filter(Boolean).join(' · ');
+   button.onclick=()=>trackBoardWork(bookmarkAction('jump',item.id));bookmarkList.append(button);
+  }
+ }catch(error){if(request===bookmarkRequest)bookmarkList.textContent=String(error);}
+ syncNativeSoon();
+}
+pinEntry.oncontextmenu=e=>{e.preventDefault();trackBoardWork(toggleBookmarkList());};
+document.addEventListener('pointerdown',e=>{if(!bookmarkList.hidden&&!bookmarkList.contains(e.target)&&!pinEntry.contains(e.target))closeBookmarkList();});
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!bookmarkList.hidden){closeBookmarkList();pinEntry.focus();}});
 let arkeLaunching=false;
 $('arke-entry').onclick=()=>trackBoardWork((async()=>{
  if(arkeLaunching||quitting)return;arkeLaunching=true;
@@ -1020,7 +1057,7 @@ function saveScene(){if(!storageReady)return;clearTimeout(saveTimer);return pers
 function applyTheme(mode){navigation?.schedule();document.documentElement.dataset.theme=mode;document.body.classList.toggle('light',mode==='light'||(mode==='system'&&matchMedia('(prefers-color-scheme:light)').matches));$('theme').innerHTML=icon(document.body.classList.contains('light')?'sun':'moon')}
 function rect(el,pad=0){const r=el.getBoundingClientRect();return{x:r.left-pad,y:r.top-pad,width:r.width+pad*2,height:r.height+pad*2}}
 function syncNativeSoon(){if(nativeTimer)return;nativeTimer=setTimeout(()=>{nativeTimer=null;syncNative()},16)}
-async function syncNative(){navigation?.schedule();if(nativeBusy){nativeDirty=true;await new Promise(resolve=>nativeWaiters.push(resolve));return syncNative();}nativeBusy=true;try{positionHint();const rects=[],inkControls=[];for(const id of ['notes-overview','notes-entry','ink-entry','ink-tools','panel-hint','panel','stack','outline','notch','canvas-tools','board-minimap']){const el=$(id);if(!el.closest('[hidden]')&&getComputedStyle(el).display!=='none'&&getComputedStyle(el).visibility!=='hidden'){const bounds=rect(el,id==='stack'?32:6);rects.push(bounds);if(['ink-entry','ink-tools','panel-hint','notch'].includes(id))inkControls.push(bounds);}}if(optionsPanel)rects.push(rect(optionsPanel,2));const visuals=open&&passthrough?[...document.querySelectorAll('#world .board-image,#world .generation-job')].map(el=>rect(el,16)).filter(r=>r.x<innerWidth&&r.y<innerHeight&&r.x+r.width>0&&r.y+r.height>0):[];const hoverTargets=open&&passthrough?[...document.querySelectorAll('#world .board-image')].map(el=>({id:el.dataset.image,rect:rect(el)})):[];await invoke('board_view',{view:{boardOpen:open&&!notesMode.active,shortcutsOpen:open&&!notesMode.active&&!inkTools?.active,open:open||notesMode.active,passthrough:notesMode.active?false:passthrough,pinned,visuals:notesMode.active?[]:visuals,hoverTargets:notesMode.active?[]:hoverTargets,interacting:Boolean(panelLayout?.active||gesture||panelMotion?.active||navigation?.dragging),rects,inkControls,panel:rect($('panel'))}})}catch(e){notice(String(e))}finally{nativeBusy=false;nativeWaiters.splice(0).forEach(resolve=>resolve());if(nativeDirty){nativeDirty=false;syncNativeSoon()}}}
+async function syncNative(){navigation?.schedule();if(nativeBusy){nativeDirty=true;await new Promise(resolve=>nativeWaiters.push(resolve));return syncNative();}nativeBusy=true;try{positionHint();const rects=[],inkControls=[];for(const id of ['notes-overview','notes-entry','ink-entry','ink-tools','bookmark-list','panel-hint','panel','stack','outline','notch','canvas-tools','board-minimap']){const el=$(id);if(!el.closest('[hidden]')&&getComputedStyle(el).display!=='none'&&getComputedStyle(el).visibility!=='hidden'){const bounds=rect(el,id==='stack'?32:6);rects.push(bounds);if(['ink-entry','ink-tools','bookmark-list','panel-hint','notch'].includes(id))inkControls.push(bounds);}}if(optionsPanel)rects.push(rect(optionsPanel,2));const visuals=open&&passthrough?[...document.querySelectorAll('#world .board-image,#world .generation-job')].map(el=>rect(el,16)).filter(r=>r.x<innerWidth&&r.y<innerHeight&&r.x+r.width>0&&r.y+r.height>0):[];const hoverTargets=open&&passthrough?[...document.querySelectorAll('#world .board-image')].map(el=>({id:el.dataset.image,rect:rect(el)})):[];await invoke('board_view',{view:{boardOpen:open&&!notesMode.active,shortcutsOpen:open&&!notesMode.active&&!inkTools?.active,open:open||notesMode.active,passthrough:notesMode.active?false:passthrough,pinned,visuals:notesMode.active?[]:visuals,hoverTargets:notesMode.active?[]:hoverTargets,interacting:Boolean(panelLayout?.active||gesture||panelMotion?.active||navigation?.dragging),rects,inkControls,panel:rect($('panel'))}})}catch(e){notice(String(e))}finally{nativeBusy=false;nativeWaiters.splice(0).forEach(resolve=>resolve());if(nativeDirty){nativeDirty=false;syncNativeSoon()}}}
 async function manager(mode,presetId){managerOpening=true;try{await syncNative();await invoke('open_manager',{mode,presetId});if(mode!=='library')await invoke('show_manager')}catch(e){notice(String(e))}finally{managerOpening=false}}
 $('add-ability').onclick=()=>manager('add');$('library').onclick=()=>manager('library');$('settings').onclick=()=>manager('settings');
 

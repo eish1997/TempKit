@@ -1,9 +1,0 @@
-{
-  "create": {
-    "steps": [
-      "leaveOverview",
-      "createNote",
-      "openCreatedNote"
-    ]
-  }
-}

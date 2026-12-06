@@ -1,6 +1,7 @@
 {
   "core": [
     "board.html",
+    "bookmark-pin.png",
     "board.css",
     "preset-cards.css",
     "preset-parameters.css",

@@ -1,0 +1,3 @@
+[submodule "desktop/plugins"]
+	path = desktop/plugins
+	url = https://github.com/eish1997/TempKit-Tools.git

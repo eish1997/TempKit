@@ -322,6 +322,7 @@ pub fn run(){let context=tauri::tauri_build_context!();let stop=Arc::new(AtomicB
   crate::tool_registry::tools_order,
   crate::bookmarks::tools_add_bookmarks,
   crate::bookmarks::tools_launch_bookmarks,
+  crate::bookmarks::tools_bookmark_panel,
   crate::external_tools::tools_add_arke,
   crate::external_tools::tools_launch_arke,
   crate::tool_windows::tools_flush,

@@ -165,20 +165,44 @@
 #ability-manager .ability-row button{flex-shrink:0;min-width:66px}
 #ability-manager button:disabled{color:var(--muted);background:transparent;cursor:default}
 
-/* The note covers the pencil; only the tip sticks out on the right. */
+/* The pencil emerges through the panel edge; its lower end stays concealed. */
 #panel-bottom-tools #notes-entry{width:50px}
-#screen-pen{position:absolute;z-index:1;left:20px;bottom:10px;width:30px;height:16px;overflow:visible;border-radius:2px;background:transparent}
+#screen-pen{position:absolute;z-index:1;left:55px;bottom:-1px;width:36px;height:48px;overflow:hidden;border-radius:0;background:transparent;padding:0}
 #screen-pen:hover,#screen-pen[aria-pressed=true]{background:transparent}
-#screen-pen:focus-visible{outline:0}
-#screen-pen .screen-pen-icon{display:block;width:30px;height:16px;filter:drop-shadow(0 1px 1px #0008);transition:transform 180ms var(--ease)}
-#screen-pen svg{width:30px;height:16px;stroke:none;overflow:visible}
+#screen-pen:focus-visible{outline:1px solid var(--muted);outline-offset:-3px}
+#screen-pen .screen-pen-icon{position:absolute;bottom:-18px;left:12px;display:block;width:12px;height:50px;filter:drop-shadow(1px 0 1px #0005);transition:transform 180ms var(--ease);pointer-events:none}
+#screen-pen .screen-pen-icon i{position:absolute;display:block}
+#screen-pen .pencil-wood{inset:0 0 auto;height:14px;background:linear-gradient(90deg,#c5a477,#f0d5a7 45%,#ddbc8c 75%,#b99567);clip-path:polygon(50% 0,100% 100%,0 100%)}
+#screen-pen .pencil-lead{top:0;left:4px;width:4px;height:5px;background:linear-gradient(90deg,#858079,#494844);clip-path:polygon(50% 0,100% 100%,0 100%)}
+#screen-pen .pencil-shaft{left:0;right:0;top:12px;bottom:0;background:linear-gradient(90deg,#c8c5bc 0%,#ece9df 19%,#fffdf2 38%,#f3efe4 68%,#d5d1c6 100%);clip-path:polygon(0 0,25% 2px,50% 0,75% 2px,100% 0,100% 100%,0 100%);box-shadow:inset 1px 0 #fff5}
+#screen-pen::after{content:"";position:absolute;bottom:0;left:10px;width:16px;height:4px;background:linear-gradient(transparent,#0002);pointer-events:none}
 #screen-ink{position:fixed;inset:0;z-index:72;width:100%;height:100%;overflow:visible;pointer-events:none}
 #screen-ink path{fill:none;stroke:#e23d2b;stroke-width:3;stroke-linecap:round;stroke-linejoin:round}
 @media(hover:hover) and (pointer:fine){
- #screen-pen:hover .screen-pen-icon{transform:translate(2px,-1px)}
+ #screen-pen:hover .screen-pen-icon{transform:translateY(-4px)}
 }
-#screen-pen[aria-pressed=true] .screen-pen-icon{transform:translate(3px,-1px)}
+#screen-pen[aria-pressed=true] .screen-pen-icon{transform:translateY(-8px)}
 body.screen-drawing,body.screen-drawing *{cursor:crosshair!important;user-select:none}
 body.screen-drawing #screen-pen,body.screen-drawing #screen-pen *{cursor:pointer!important}
 @media(prefers-reduced-motion:reduce){#screen-pen .screen-pen-icon{transition:none!important}}
 body.notes-full-motion #screen-pen .screen-pen-icon{transition:transform 220ms var(--ease),filter 220ms var(--ease)!important}
+
+/* Ordered dock accessories: panel, optional pen strip, then unified notice. */
+#dock>#screen-pen-menu{position:relative;z-index:3;display:flex;align-items:center;gap:8px;width:100%;height:34px;margin-top:6px;padding:4px 7px;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:var(--radius);box-shadow:var(--shadow)}
+#screen-pen-menu[hidden]{display:none}
+#dock>#receipt{position:relative;top:auto;left:auto;margin-top:6px}
+.pen-menu-row{display:flex;align-items:center;justify-content:space-between;gap:2px;min-width:0}
+.pen-menu-row:first-child{flex:7}
+.pen-menu-row:last-child{flex:3}
+#screen-pen-menu button{height:24px;min-width:0;flex:1;padding:0;border-radius:3px;color:var(--muted);background:transparent}
+#screen-pen-menu button:hover{color:var(--text)}
+#screen-pen-menu button:focus-visible{outline:1px solid var(--text);outline-offset:1px}
+#screen-pen-menu .pen-swatch:before{content:"";width:12px;height:12px;border-radius:50%;background:var(--swatch);box-shadow:inset 0 0 0 1px #8884}
+#screen-pen-menu .pen-swatch[aria-pressed=true]:before{outline:1px solid var(--text);outline-offset:2px}
+#screen-pen-menu i{display:block;border-radius:2px;background:currentColor}
+#screen-pen-menu button[data-weight][aria-pressed=true]{color:var(--text);background:var(--hover)}
+body.screen-drawing #dock,body.screen-drawing #dock *{cursor:pointer!important}
+
+body.screen-drawing #screen-ink-input{position:fixed;z-index:80;min-height:34px;margin:0;padding:0;border:0;border-radius:0;outline:none;resize:none;overflow:auto;background:transparent;font:600 24px/32px "Segoe UI","Microsoft YaHei",sans-serif;paint-order:stroke fill;cursor:text!important;user-select:text;white-space:pre;}
+
+body.screen-erasing,body.screen-erasing *{cursor:cell!important}

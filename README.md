@@ -4,7 +4,9 @@
 
 TempKit 桌面临时收纳盒项目：快速收纳图片、使用预设处理、管理便签并取出结果。Windows 宿主使用 Rust / Tauri，界面使用 HTML、CSS 和 JavaScript。
 
-[下载 TempKit 0.1.2（Windows x64）](https://github.com/eish1997/TempKit/releases/tag/v0.1.2)。安装后在「设置 → 工具」在线添加便签与画笔；[官方工具库](https://github.com/eish1997/TempKit-Tools/releases/tag/catalog-1)独立发布。
+[下载 TempKit（Windows x64）](https://github.com/eish1997/TempKit/releases/latest)。在 TempKit 0.1.5 的「设置 → 工具」可以下载桌面收藏、便签和画笔。[官方在线工具库](https://github.com/eish1997/TempKit-Tools/releases/tag/catalog-3)
+
+插件源码由 [TempKit-Tools](https://github.com/eish1997/TempKit-Tools) 维护。本仓库的 `desktop/plugins` 子模块固定对应提交。首次开发请使用 `git clone --recurse-submodules https://github.com/eish1997/TempKit.git`；已有检出在更新后运行 `git submodule update --init --recursive`。
 
 ## 开发入口
 
