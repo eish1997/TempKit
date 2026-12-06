@@ -1,28 +1,35 @@
 # TempKit
 
-> 产品现名 **TempKit**，主仓库 `eish1997/TempKit`，工具仓库 `eish1997/TempKit-Tools`。历史文档、内部协议与数据路径中的 QuickGen 标识保留兼容。
+TempKit 是一个贴在 Windows 桌面边缘的临时工作台。把参考图拖到画板上，随时取用；需要处理时，把图片拖到预设上，结果就会出现在原图旁边。
 
-TempKit 桌面临时收纳盒项目：快速收纳图片、使用预设处理、管理便签并取出结果。Windows 宿主使用 Rust / Tauri，界面使用 HTML、CSS 和 JavaScript。
+**[下载 Windows x64 安装包](https://github.com/eish1997/TempKit/releases/latest)** · [浏览官方插件](https://github.com/eish1997/TempKit-Tools) · [反馈问题](https://github.com/eish1997/TempKit/issues)
 
-[下载 TempKit（Windows x64）](https://github.com/eish1997/TempKit/releases/latest)。在 TempKit 0.1.5 的「设置 → 工具」可以下载桌面收藏、便签和画笔。[官方在线工具库](https://github.com/eish1997/TempKit-Tools/releases/tag/catalog-3)
+## 第一次使用
 
-插件源码由 [TempKit-Tools](https://github.com/eish1997/TempKit-Tools) 维护。本仓库的 `desktop/plugins` 子模块固定对应提交。首次开发请使用 `git clone --recurse-submodules https://github.com/eish1997/TempKit.git`；已有检出在更新后运行 `git submodule update --init --recursive`。
+1. 在发布页下载名称以 `x64-setup.exe` 结尾的安装包，安装并打开 TempKit。
+2. 展开桌面边缘的面板，把一张图片拖进去。你可以继续放入其他参考图，在画板上移动它们，再把需要的图片拖回工作软件。
+3. 需要批注、记事或收藏位置时，打开 **设置 → 工具**，检查在线目录，点击相应工具的 **下载安装**。若显示 **启用**，再点一次即可。
 
-## 开发入口
+## 工作台能做什么
 
-- [项目文档索引](docs/quickgen/README.md)
-- [Windows 构建和运行说明](desktop/README.md)
-- [架构](docs/quickgen/architecture.md)
-- [协作约定](AGENTS.md)
+| 想做的事 | 在 TempKit 里的操作 |
+| --- | --- |
+| 比较几张参考图 | 把图片拖到同一画板，调整位置与大小，并排查看。 |
+| 重复同一种图片处理 | 配置模型服务和预设后，把图片拖到预设上。每张结果放在对应原图旁，可以继续处理或拖出。 |
+| 开会时临时标注或记一句话 | 从主面板打开画笔或便签。两款工具都可以按需安装。 |
+| 稍后回到一处原文 | 安装桌面收藏，在原文处收藏，再从列表召回。公开版 v0.1.5 的面板入口会打开独立收藏条。 |
 
-在 Windows 安装 Rust、Visual Studio C++ 工具链、Node.js 和 WebView2 后，检查 `desktop/scripts/desktop.cmd` 中的本机工具路径，再运行：
+## 从源码运行
+
+Windows 开发环境需要 Node.js、Rust 的 MSVC 工具链、Visual Studio C++ 构建工具和 WebView2。插件通过 Git 子模块固定版本，首次检出时一并下载。
 
 ```powershell
-cd desktop
+git clone --recurse-submodules https://github.com/eish1997/TempKit.git
+cd TempKit/desktop
 npm.cmd ci
-.\scripts\desktop.cmd build
+npm.cmd run dev
 ```
 
-输出为 `desktop/src-tauri/target/release/quickgen-desktop.exe`。默认构建包含本地页面资源，可独立运行；开发入口为 `.\scripts\desktop.cmd dev`。
+已有检出可在仓库根目录运行 `git submodule update --init --recursive`。在已配置 MSVC 和 Rust 的终端中，进入 `desktop` 运行 `npm.cmd run build` 构建桌面程序。
 
-仓库不包含用户数据、凭据、运行证据、依赖缓存或已编译交付包。文档中的历史本地证据路径仅供追溯，部分文件不随仓库发布。模型服务需自行配置，密钥由宿主安全存储管理。
+主面板、窗口行为、数据保存和插件安装属于本仓库。修改插件本身，请从官方工具仓库开始。[架构说明](docs/quickgen/architecture.md) · [项目文档](docs/quickgen/README.md) · [协作约定](AGENTS.md) · [MIT 许可证](LICENSE)
