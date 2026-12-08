@@ -14,8 +14,16 @@ async function togglePin(item){
 }
 // The host owns atomic append and duplicate detection, including across reloads.
 function save(ability){return invoke('add_ability',{ability})}
+function toolArtwork(asset){
+ const art=document.createElement('div');art.className='tool-art';art.setAttribute('aria-hidden','true');
+ const files={ink:'pencil-cursor.png',arke:'arke-icon.svg',bookmarks:'bookmark-pin.png'};
+ if(asset.id==='notes')art.innerHTML=window.quickgenNoteStackMarkup;
+ else if(files[asset.id]){const img=document.createElement('img');img.src=files[asset.id];img.alt='';img.draggable=false;art.append(img);}
+ else art.innerHTML=quickgenIcons[asset.icon]||'';
+ return art;
+}
 function layoutCards(grid){
- const cards=Array.from(grid.children);
+ const cards=Array.from(grid.children).filter(card=>!card.classList.contains('tool-app'));
  const width=grid.getBoundingClientRect().width;
  if(!width||!cards.length)return;
  const gap=parseFloat(getComputedStyle(grid).columnGap);
@@ -49,14 +57,14 @@ function layoutCards(grid){
 }
 function libraryPage(){return {title:'资产库',compact:true,mount:async ctx=>{
  let ticket=0,editor=null,menu=null;
- async function openEditor(item){
-  if(editor?.id===item.id)return editor.controller;
+ async function openEditor(item,tool=false){
+  if(editor?.id===item.id&&editor.tool===tool)return editor.controller;
   if(editor && !await editor.finish())return null;
-  const pane=document.createElement('aside');pane.className='library-editor';pane.setAttribute('aria-label','预设详情');
-  const title=document.createElement('strong');title.textContent='预设详情';
+  const pane=document.createElement('aside');pane.className='library-editor';pane.setAttribute('aria-label',tool?'工具详情':'预设详情');
+  const title=document.createElement('strong');title.textContent=tool?item.name:'预设详情';
   const close=document.createElement('button');close.className='editor-close';close.type='button';close.title='关闭详情';close.setAttribute('aria-label',close.title);close.innerHTML=quickgenIcons.x;
   const body=document.createElement('div');pane.append(title,close,body);ctx.root.after(pane);
-  const state={id:item.id,controller:null,finish};editor=state;
+  const state={id:item.id,tool,controller:null,finish};editor=state;
   function remove(){
    state.controller?.dispose();pane.remove();if(editor===state)editor=null;
    grid.querySelector('.selected')?.classList.remove('selected');
@@ -65,13 +73,26 @@ function libraryPage(){return {title:'资产库',compact:true,mount:async ctx=>{
    if(!state.controller||state.controller.busy()||!await state.controller.mayLeave())return false;
    remove();return true;
   }
-  close.onclick=async()=>{if(await finish())document.getElementById('card-'+state.id)?.focus();};
+  close.onclick=async()=>{if(await finish())document.getElementById((tool?'tool-':'card-')+state.id)?.focus();};
   const actions={afterDelete:async()=>{remove();await render();},refresh:async id=>{
    const cfg=await ctx.invoke('load_config'),next=cfg.abilities.find(c=>c.id===id);
    if(!next)throw Error('预设已不存在');
    state.controller?.dispose();state.id=id;state.controller=await mountPresetEditor(body,next,actions);await render();
   }};
-  document.getElementById('card-'+item.id)?.classList.add('selected');
+  document.getElementById((tool?'tool-':'card-')+item.id)?.classList.add('selected');
+  if(tool){
+   const cleanup=[];
+   pane.classList.add('tool-detail-pane');body.className='library-tool-detail';
+   const header=document.createElement('header'),description=document.createElement('p');
+   description.textContent=item.description;header.append(toolArtwork(item),title);pane.prepend(header);header.after(description);
+   const feedback=document.createElement('p');feedback.className='editor-error';feedback.setAttribute('role','alert');
+
+   const active=()=>ctx.active()&&editor===state;
+   state.controller={busy:()=>false,mayLeave:async()=>true,dispose:()=>cleanup.forEach(fn=>fn())};
+   try{await window.quickgenToolSettings.page(item.id).mount({...ctx,root:body,closeButton:close,feedback,active,onDispose:fn=>cleanup.push(fn),onToolChange:fn=>{state.controller.refresh=fn;},fail:error=>{if(active())feedback.textContent=String(error);},clearError:error=>{if(feedback.textContent===String(error))feedback.textContent='';}});}
+   catch(error){if(active()){remove();throw error;}}
+   return state.controller;
+  }
   try{state.controller=await mountPresetEditor(body,item,actions);return state.controller;}
   catch(error){remove();throw error;}
  }
@@ -184,26 +205,21 @@ function libraryPage(){return {title:'资产库',compact:true,mount:async ctx=>{
    if(tag&&!tags.includes(tag))continue;
    if(![asset.name,asset.description,asset.card?.prompt,asset.presetType,...tags].some(value=>value?.toLocaleLowerCase().includes(query)))continue;
    if(asset.kind==='tool'){
-    const card=document.createElement('div'),title=document.createElement('span'),button=document.createElement('button');
-    const record=asset.record;
-    card.className='ability library-card';card.id='tool-'+asset.id;
-    title.textContent=asset.name;button.type='button';
-    if(record.enabled){
-     paintPin(button,{panelHidden:!record.entryVisible});
-     button.onclick=async()=>{button.disabled=true;try{
-      await ctx.invoke('tools_set_entry_visible',{id:asset.id,visible:!record.entryVisible,expectedRevision:record.revision});
-      await render();
-     }catch(error){ctx.fail(error);button.disabled=false;}};
-    }else{button.textContent=record.installedVersion?'管理停用工具':'管理安装';button.onclick=async()=>{if(!editor||await editor.finish())ctx.push(window.quickgenToolSettings.page());};}
-    const icon=document.createElement('div');icon.className='asset-symbol';icon.innerHTML=quickgenIcons[asset.icon]||'';
-    card.append(icon,button);caption(asset,card,title);place(card);continue;
+    const card=document.createElement('div'),title=document.createElement('span');
+    card.className='library-card tool-app';card.id='tool-'+asset.id;card.tabIndex=0;
+    card.setAttribute('aria-label',asset.name+'，查看工具详情');card.classList.toggle('selected',editor?.tool===true&&editor.id===asset.id);
+    const show=()=>openEditor(asset,true).catch(ctx.fail);
+    card.onclick=e=>{if(!e.target.closest('button,input'))show();};
+    card.onkeydown=e=>{if(e.target===card&&['Enter',' '].includes(e.key)){e.preventDefault();show();}};
+    title.textContent=asset.name;title.className='tool-name';
+    card.append(toolArtwork(asset),title);place(card);continue;
    }
    const item=asset.card;
    const card=document.createElement('div'),img=document.createElement('img'),title=document.createElement('span'),pin=document.createElement('button');
    card.className='ability library-card';card.id='card-'+item.id;card.tabIndex=0;card.setAttribute('aria-label',item.name+'，查看详情');
    img.src=cardCover(item);img.alt='';title.textContent=item.name;pin.id='preset-'+item.id;
    pin.type='button';paintPin(pin,item);pin.onclick=async e=>{e.stopPropagation();pin.disabled=true;try{await togglePin(item);await render();}catch(error){ctx.fail(error);pin.disabled=false;}};
-   card.classList.toggle('selected',editor?.id===item.id);
+   card.classList.toggle('selected',editor?.id===item.id&&!editor.tool);
    img.draggable=false;
    let press=null,ghost=null,dragged=false;
    let poll=0;
@@ -248,7 +264,7 @@ function libraryPage(){return {title:'资产库',compact:true,mount:async ctx=>{
   }
   count.textContent=grid.childElementCount+' 项';empty.hidden=!!grid.childElementCount;scheduleLayout();
  }
- const stop=await window.__TAURI__.event.listen('config-changed',e=>{if(['abilities','toolRegistry','assetTags'].includes(e.payload)&&ctx.active())render().catch(ctx.fail);});
+ const stop=await window.__TAURI__.event.listen('config-changed',e=>{if(!ctx.active())return;if(e.payload==='toolRegistry')editor?.controller?.refresh?.();if(['abilities','toolRegistry','assetTags'].includes(e.payload))render().catch(ctx.fail);});
  if(!ctx.active()){stop();return;}ctx.onDispose(stop);
  await render();
 }};}
@@ -295,6 +311,11 @@ async function mountPresetEditor(content,item=null,actions=null){
  let cover=item?.cover||'',dirty=false,locked=false,disposed=false;
  const report=error=>{if(!disposed)(item?form.querySelector('.editor-error'):message).textContent=String(error);};
 content.innerHTML=`<form class="preset-editor">
+ ${item?'':`<div class="preset-create-choices">
+  <div role="radiogroup" aria-label="预设类型" class="preset-choice-row preset-types"></div>
+  <div role="radiogroup" aria-label="模型绑定" class="preset-choice-row preset-bindings" hidden></div>
+  <button type="button" name="configureBinding" hidden>配置新绑定</button>
+ </div>`}
  <textarea name="prompt" aria-label="提示词" placeholder="输入提示词…" maxlength="2000"></textarea>
  <div class="reference-heading">参考图<nav class="reference-nav" aria-label="参考图翻页" hidden><button type="button" title="向前翻" aria-label="向前翻">${quickgenIcons['arrow-left']}</button><button type="button" title="向后翻" aria-label="向后翻">${quickgenIcons['arrow-left']}</button></nav><span>图 1 为待修改原图</span></div>
  <div class="reference-strip"><div class="reference-slots"></div><button type="button" class="more-references" title="增加参考图槽位" aria-label="增加参考图槽位">${quickgenIcons.plus}</button></div>
@@ -304,7 +325,7 @@ content.innerHTML=`<form class="preset-editor">
   <input name="cover" type="file" accept="image/png,image/jpeg,image/webp" aria-label="更换封面" title="点击更换封面">
   <input name="name" aria-label="预设标题" title="点击修改标题" value="新预设" required maxlength="24">
  </div>
- <button class="add-preset" type="submit" title="添加到面板" aria-label="添加到面板">${quickgenIcons.plus}</button>
+ <button class="add-preset" ${item?'':'disabled'} type="submit" title="添加到面板" aria-label="添加到面板">${quickgenIcons.plus}</button>
 </form>`;
 const form=content.querySelector('form'),preview=form.querySelector('.preset-preview img'),draft=item?structuredClone(item):{outputCount:1};
 let binding=null,modelChange=null,saveButton=null;
@@ -423,12 +444,52 @@ slotList.addEventListener('wheel',event=>{
 },{passive:false});
 const observer=window.ResizeObserver&&new window.ResizeObserver(updateReferenceNav);observer?.observe(slotList);
 more.onclick=()=>{addSlot();slotList.scrollLeft=slotList.scrollWidth;updateReferenceNav();};
-if(item)return setupVersionEditor();
+if(item){
+ if(item.generationType==='text-to-image')for(const el of form.querySelectorAll('.reference-heading,.reference-strip'))el.hidden=true;
+ return setupVersionEditor();
+}
+const choices=await invoke('preset_model_choices');
+const types=form.querySelector('.preset-types'),models=form.querySelector('.preset-bindings'),configureButton=form.elements.configureBinding;
+let configure=false,available=[];
+function addChoice(group,name,value,caption,required,checked=false){
+ const label=document.createElement('label'),input=document.createElement('input'),text=document.createElement('span');
+ input.type='radio';input.name=name;input.value=value;input.required=required;input.checked=checked;
+ text.textContent=caption;label.append(input,text);group.append(label);
+}
+addChoice(types,'generationType','text-to-image','文生图',true);
+addChoice(types,'generationType','image-to-image','图生图',true);
+function updateCreateBindings(){
+ const type=form.elements.generationType.value,text=type==='text-to-image';
+ models.replaceChildren();models.hidden=!type;configureButton.hidden=!type||!choices.length;
+ for(const el of form.querySelectorAll('.reference-heading,.reference-strip'))el.hidden=!type||text;
+ if(!type)return;
+ available=choices.flatMap(c=>{
+  if(configure)return [{model:c.model,connection:c.connection,policy:{model:c.model,sizes:[],qualities:[],response_format:null}}];
+  const versions=c.versions.filter(v=>v.binding.capability_id===(text?'image-generate':'image-edit'));
+  return versions.map(v=>({model:c.model,connection:c.connection,binding:v.binding,showRevision:versions.length>1}));
+ });
+ if(!text&&!configure)addChoice(models,'createBinding','','未绑定',false,true);
+ for(const [i,v] of available.entries()){
+  const caption=v.model+' · '+v.connection+(v.showRevision?' · '+v.binding.revision.slice(0,8):'');
+  addChoice(models,'createBinding',String(i),caption,text||configure);
+ }
+ if(!models.childElementCount)models.textContent=configure?'暂无可配置模型':'暂无文生图绑定';
+ configureButton.textContent=configure?'选择已有绑定':'配置新绑定';
+}
+types.onchange=()=>{configure=false;updateCreateBindings();};
+configureButton.onclick=()=>{configure=!configure;updateCreateBindings();};
+updateCreateBindings();
+form.querySelector('[type=submit]').disabled=false;
 form.onsubmit=async e=>{
  e.preventDefault();const button=form.querySelector('[type=submit]');if(button.disabled)return;
+ const type=form.elements.generationType.value,chosen=models.querySelector('input:checked'),selected=chosen?.value?available[Number(chosen.value)]:null;
+ if(!saved&&(!type||((type==='text-to-image'||configure)&&!selected))){fail(!type?'请选择预设类型':'请选择模型绑定');return;}
+ types.inert=models.inert=true;configureButton.disabled=true;
  button.disabled=true;form.elements.cover.disabled=true;slotList.inert=true;more.disabled=true;
- try{if(!saved){await Promise.all([coverTask,...slots.map(slot=>slot.pending)]);const refError=slots.find(slot=>slot.error)?.error;if(coverError||refError)throw coverError||refError;const images=slots.map(slot=>slot.image).filter(Boolean);const name=form.elements.name.value.trim(),prompt=form.elements.prompt.value.trim()||(images.length?'请结合参考图处理输入原图。':'');if(!name||!prompt)throw Error('请填写标题，并添加提示词或参考图');const ability={id:draftId,name,prompt,cover,outputCount:draft.outputCount};if(images.length)await invoke('add_reference_preset',{ability,images});else await save(ability);saved=true;form.elements.name.disabled=true;form.elements.prompt.disabled=true;button.title='关闭';button.setAttribute('aria-label','关闭');button.innerHTML=quickgenIcons.x}await invoke('close_manager')}
- catch(e){fail(e);button.disabled=false;form.elements.cover.disabled=saved;slotList.inert=saved;more.disabled=saved}
+ try{if(!saved){await Promise.all([coverTask,...slots.map(slot=>slot.pending)]);const refError=slots.find(slot=>slot.error)?.error;if(coverError||refError)throw coverError||refError;const images=type==="text-to-image"?[]:slots.map(slot=>slot.image).filter(Boolean);const name=form.elements.name.value.trim(),prompt=form.elements.prompt.value.trim()||(images.length?'请结合参考图处理输入原图。':'');if(!name||!prompt)throw Error('请填写标题，并添加提示词或参考图');const ability={id:draftId,name,prompt,cover,outputCount:draft.outputCount,generationType:type};if(selected){
+ ability.imageBinding=selected.binding||await invoke('register_preset_binding',{connection:selected.connection,policy:selected.policy,text:ability.generationType==='text-to-image'});
+ }if(images.length)await invoke('add_reference_preset',{ability,images});else await save(ability);saved=true;form.elements.name.disabled=true;form.elements.prompt.disabled=true;button.title='关闭';button.setAttribute('aria-label','关闭');button.innerHTML=quickgenIcons.x}await invoke('close_manager')}
+ catch(e){fail(e);types.inert=models.inert=saved;configureButton.disabled=saved;button.disabled=false;form.elements.cover.disabled=saved;slotList.inert=saved;more.disabled=saved}
 };
 async function setupVersionEditor(){
  const tabs=document.createElement('div');tabs.className='version-tabs';tabs.setAttribute('role','tablist');
@@ -437,7 +498,8 @@ async function setupVersionEditor(){
  const choices=await invoke('preset_model_choices');
  const models=[{label:'模型 · 未绑定',reference:null,policy:null}];
  for(const choice of choices){
-  const versions=choice.versions.length?choice.versions:[null];
+  const compatible=choice.versions.filter(v=>v.binding.capability_id===(item.generationType==="text-to-image"?"image-generate":"image-edit"));
+  const versions=item.generationType==='text-to-image'?compatible:compatible.length?compatible:[null];
   for(const v of versions){
    const policy={model:choice.model,sizes:v?.sizes||[],qualities:v?.qualities||[],response_format:v?.response_format||null};
    models.push({label:choice.model,connection:choice.connection,reference:v?.binding,policy});

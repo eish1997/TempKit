@@ -32,7 +32,7 @@ pub(crate) fn for_record(root:&std::path::Path,record:&ToolRecord)->Result<PathB
 }
 #[tauri::command]
 pub async fn tools_add_bookmarks(window:tauri::WebviewWindow,expected_revision:u64)->Result<ToolRecord,String>{
-    if !matches!(window.label(),"manager"|"library"){return Err("请从工具设置添加桌面收藏".into())}
+    if !matches!(window.label(),"manager"|"library"){return Err("请从资产库工具详情添加桌面收藏".into())}
     let root=crate::runtime_paths::data(window.app_handle())?;
     let record=tauri::async_runtime::spawn_blocking(move||{
         let _guard=crate::tool_install::INSTALL.lock().map_err(|e|e.to_string())?;

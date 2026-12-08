@@ -160,7 +160,7 @@ fn fetch(url:&str,limit:usize,id:Option<ToolId>)->Result<Vec<u8>,String>{
 }
 #[tauri::command]
 pub async fn tools_refresh_catalog(window:tauri::WebviewWindow)->Result<(),String>{
-    if !matches!(window.label(),"manager"|"library"){return Err("仅工具设置可以检查更新".into())}
+    if !matches!(window.label(),"manager"|"library"){return Err("仅资产库工具详情可以检查更新".into())}
     let app=window.app_handle().clone();let root=crate::runtime_paths::data(&app)?;
     tauri::async_runtime::spawn_blocking(move||{
         let _guard=OPERATION.try_lock().map_err(|_|"正在处理工具请求，请稍候")?;
@@ -174,7 +174,7 @@ pub async fn tools_refresh_catalog(window:tauri::WebviewWindow)->Result<(),Strin
 }
 #[tauri::command]
 pub async fn tools_download_install(window:tauri::WebviewWindow,id:ToolId,sha256:String,expected_revision:u64)->Result<crate::tool_registry::ToolRecord,String>{
-    if !matches!(window.label(),"manager"|"library"){return Err("仅工具设置可以安装在线工具".into())}
+    if !matches!(window.label(),"manager"|"library"){return Err("仅资产库工具详情可以安装在线工具".into())}
     let app=window.app_handle().clone();let root=crate::runtime_paths::data(&app)?;
     let work_app=app.clone();
     let result=tauri::async_runtime::spawn_blocking(move||{

@@ -18,7 +18,7 @@ fn resource(id: &str, kind: ResourceKind) -> Resource {
         provenance: Provenance { task_id: None, parent_ids: vec![] } }
 }
 fn request(reg: &Registration, id: &str) -> TaskRequest {
-    TaskRequest { preset_version:None,schema_version: 1, submission_id: format!("submit-{id}"), batch_id: Some("batch-1".into()),
+    TaskRequest { text_input:None,preset_version:None,schema_version: 1, submission_id: format!("submit-{id}"), batch_id: Some("batch-1".into()),
         preset_id: reg.preset.id.clone(), capability: reg.capability.reference.clone(),
         inputs: vec![ResourceRef { role: "source".into(), resource_id: id.into() }], parameters: reg.preset.parameters.clone() }
 }

@@ -24,6 +24,7 @@ async function webview(page) {
     const list = await (await fetch(endpoint + '/json/list')).json();
     return list.find(t => {
       const u = new URL(t.url);
+      if(page==='library')return t.type==='page'&&u.hostname==='tauri.localhost'&&u.pathname==='/manager.html'&&u.searchParams.get('mode')==='library';
       return t.type === 'page' && u.hostname === 'tauri.localhost' && u.pathname === '/' + page + '.html';
     });
   }, page);
@@ -91,6 +92,7 @@ async function verifyCycles(board,manager){
     return {notes:paths.filter(p=>p.endsWith('/note.html')).length,ink:paths.filter(p=>p.endsWith('/ink.html')).length};
   }
   async function toggle(id,enabled){
+    await manager.evaluate("document.querySelector('#tool-"+id+"').click()");
     const text=enabled?'启用':'停用';
     await until(()=>manager.evaluate("document.querySelector('#tool-toggle-"+id+":not(:disabled)')?.textContent==="+JSON.stringify(text)),id+' action');
     await manager.evaluate("document.querySelector('#tool-toggle-"+id+"').click()");
@@ -152,9 +154,9 @@ async function verifyCycles(board,manager){
       const read=()=>board.evaluate("window.__TAURI__.core.invoke('tools_read')");
       const previous=await until(async()=>{const s=await read();return s.runtime.ink.error && s;},'old package unavailable');
       assert.equal(previous.tools.ink.installedVersion,'1.0.3');assert.equal(previous.tools.ink.enabled,true);
-      await board.evaluate("document.querySelector('#settings').click()");manager=await webview('manager');
-      await until(()=>manager.evaluate("!!document.querySelector('#settings-tools')"),'settings home');
-      await manager.evaluate("document.querySelector('#settings-tools').click()");
+      await board.evaluate("document.querySelector('#library').click()");manager=await webview('library');
+      await until(()=>manager.evaluate("!!document.querySelector('#tool-ink')"),'settings home');
+      await manager.evaluate("document.querySelector('#tool-ink').click()");
       await until(()=>manager.evaluate("!!document.querySelector('#tool-toggle-ink')"),'installed old version');
       await manager.evaluate("document.querySelector('#tool-toggle-ink').click()");
       await until(async()=>!(await read()).tools.ink.enabled,'old version disabled');
@@ -196,12 +198,16 @@ async function verifyCycles(board,manager){
       await board.point('#settings');await board.point('#ink-entry');await board.point('#notes-entry');
       await board.screenshot('narrow-left-'+theme);
       if(!manager){
-        await board.evaluate("document.querySelector('#settings').click()");manager=await webview('manager');await until(()=>manager.evaluate("!!document.querySelector('#settings-tools')"),'settings home');await manager.evaluate("document.querySelector('#settings-tools').click()");
+        await board.evaluate("document.querySelector('#library').click()");manager=await webview('library');await until(()=>manager.evaluate("!!document.querySelector('#tool-ink')"),'settings home');await manager.evaluate("document.querySelector('#tool-ink').click()");
       }
       await until(()=>manager.evaluate("document.documentElement.dataset.theme==="+JSON.stringify(theme)),theme+' settings');
-      await until(()=>manager.evaluate("document.querySelectorAll('[data-tool]').length===2"),'tool rows loaded');
-      const layout=await manager.evaluate("({width:innerWidth,scroll:document.documentElement.scrollWidth,rows:[...document.querySelectorAll('[data-tool]')].map(r=>({tool:r.dataset.tool,valid:[...r.querySelectorAll('button')].every(b=>{let q=b.getBoundingClientRect();return q.width>0 && q.left>=0 && q.right<=innerWidth+1;})}))})");
-      assert.equal(layout.rows.length,2);assert(layout.scroll<=layout.width+1);assert(layout.rows.every(r=>r.valid));
+      const layout={rows:[]};
+      for(const id of ['ink','notes']){
+        await manager.evaluate("document.querySelector('#tool-"+id+"').click()");
+        await until(()=>manager.evaluate("!!document.querySelector('[data-tool="+id+"]')"),'selected tool detail');
+        const item=await manager.evaluate("(()=>{const r=document.querySelector('.library-editor [data-tool]');return {tool:r.dataset.tool,valid:[...r.querySelectorAll('button')].every(b=>{const q=b.getBoundingClientRect();return q.width>0&&q.left>=0&&q.right<=innerWidth+1;})}})()");
+        assert(item.valid);layout.rows.push(item);
+      }
       await manager.screenshot('settings-'+theme);snapshots.push({theme,layout});
     }
     const otherEdges=[];

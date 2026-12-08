@@ -7,6 +7,17 @@ use rusqlite::OptionalExtension;
 #[derive(Debug,Clone,Serialize,Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct MockSubmission {pub submission_id:String,pub batch_id:Option<String>,pub preset_id:String,pub resource_id:String,pub simulate_failure:bool}
+#[derive(Serialize,Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TextSubmission {
+ pub submission_id:String,pub preset_id:String,pub preset_version:u64,
+ pub description:String,pub target_scene:String,
+ #[serde(default,skip_serializing_if="Option::is_none")] pub batch_id:Option<String>,
+ #[serde(default,skip_serializing_if="Option::is_none")] pub expected_parameters:Option<Parameters>,
+}
+#[derive(Deserialize)]
+#[serde(untagged)]
+pub enum BoardSubmission { Image(MockSubmission), Text(TextSubmission) }
 #[derive(Debug,Clone,Copy,Serialize,Deserialize)]
 #[serde(rename_all="snake_case")]
 pub enum TaskAction {Cancel,Retry,Regenerate,RetryArchive}
@@ -170,7 +181,7 @@ impl ResourceService {
         let capability=Capability{schema_version:1,reference:CapabilityRef{connection_id:"internal-mock".into(),capability_id:"image-mock".into(),revision},
             inputs,outputs,
             parameters:BTreeMap::from([("prompt".into(),ParameterSpec::Text{required:true,max_length:2000}),("simulate_failure".into(),ParameterSpec::Boolean{required:true})]),permissions:BTreeSet::new(),execution:ExecutionTraits{progress:false,cancel:true,query:false,idempotency:false}};
-        let request=TaskRequest{preset_version:Some(card["activeVersion"].as_u64().unwrap_or(1)),schema_version:1,submission_id:submission.submission_id.clone(),batch_id:submission.batch_id,preset_id:submission.preset_id,capability:capability.reference.clone(),inputs:vec![ResourceRef{role:"source".into(),resource_id:submission.resource_id.clone()}],parameters:BTreeMap::from([("prompt".into(),ParameterValue::Text(prompt.into())),("simulate_failure".into(),ParameterValue::Boolean(submission.simulate_failure))])};
+        let request=TaskRequest{text_input:None,preset_version:Some(card["activeVersion"].as_u64().unwrap_or(1)),schema_version:1,submission_id:submission.submission_id.clone(),batch_id:submission.batch_id,preset_id:submission.preset_id,capability:capability.reference.clone(),inputs:vec![ResourceRef{role:"source".into(),resource_id:submission.resource_id.clone()}],parameters:BTreeMap::from([("prompt".into(),ParameterValue::Text(prompt.into())),("simulate_failure".into(),ParameterValue::Boolean(submission.simulate_failure))])};
         let (record,_)=self.read(&submission.resource_id)?;
         let resources=BTreeMap::from([(record.resource.id.clone(),record.resource)]);
         let connection=Connection{schema_version:1,id:"internal-mock".into(),adapter_id:"mock".into(),profile_id:"internal".into(),credential_ref:None,status:ConnectionStatus::Ready};

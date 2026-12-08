@@ -30,7 +30,7 @@ fn executable(root: &Path) -> Result<PathBuf,String> {
     Ok(arke.join("arke.exe"))
 }
 fn regular(path: &Path) -> Result<(),String> {
-    let meta=fs::symlink_metadata(path).map_err(|_|"Arke 程序不存在，请在工具设置中重新添加")?;
+    let meta=fs::symlink_metadata(path).map_err(|_|"Arke 程序不存在，请在资产库工具详情中重新添加")?;
     if !meta.is_file() || meta.file_attributes() & 0x400 != 0 || meta.len()>MAX_BYTES {return Err("Arke 程序文件无效".into())}
     Ok(())
 }
@@ -103,14 +103,14 @@ fn install(root:&Path,expected:u64)->Result<ToolRecord,String>{
 }
 #[tauri::command]
 pub async fn tools_add_arke(window:tauri::WebviewWindow,expected_revision:u64)->Result<ToolRecord,String>{
-    if !matches!(window.label(),"manager"|"library"){return Err("仅工具设置可以添加 Arke".into())}
+    if !matches!(window.label(),"manager"|"library"){return Err("仅资产库工具详情可以添加 Arke".into())}
     let app=window.app_handle().clone();let root=crate::runtime_paths::data(&app)?;
     let result=tauri::async_runtime::spawn_blocking(move||install(&root,expected_revision)).await.map_err(|e|e.to_string())?;
     let _=app.emit("config-changed","toolRegistry");result
 }
 #[tauri::command]
 pub async fn tools_launch_arke(window:tauri::WebviewWindow)->Result<(),String>{
-    if !matches!(window.label(),"main"|"manager"|"library"){return Err("仅主面板或工具设置可以打开 Arke".into())}
+    if !matches!(window.label(),"main"|"manager"|"library"){return Err("仅主面板或资产库工具详情可以打开 Arke".into())}
     let root=crate::runtime_paths::data(window.app_handle())?;
     tauri::async_runtime::spawn_blocking(move||{
         let _lock=OPERATION.try_lock().map_err(|_|"Arke 正在准备，请稍候")?;
@@ -124,7 +124,7 @@ pub async fn tools_launch_arke(window:tauri::WebviewWindow)->Result<(),String>{
             command.env("APPDATA",&profile).env("LOCALAPPDATA",&profile)
                 .env("ARKE_NO_FOLDER_HANDLER","1").env("ARKE_NO_TRAY","1").arg("--no-resident");
         }
-        command.spawn().map_err(|e|format!("Arke 启动失败：{e}；请在工具设置中核对安装"))?;Ok(())
+        command.spawn().map_err(|e|format!("Arke 启动失败：{e}；请在资产库工具详情中核对安装"))?;Ok(())
     }).await.map_err(|e|e.to_string())?
 }
 

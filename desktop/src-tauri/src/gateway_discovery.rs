@@ -99,7 +99,7 @@ fn exchange(profile:&GatewayProfile,secret:Secret,edit:Option<&crate::image_prot
   let connection=Handle::new(WinHttpConnect(session.0,PCWSTR(host.as_ptr()),url.port_or_known_default().ok_or("missing gateway port")?,0))?;
   let flags=if url.scheme()=="https"{WINHTTP_FLAG_SECURE}else{WINHTTP_OPEN_REQUEST_FLAGS(0)};
   use crate::image_protocol::ImageProtocol;
-  let target=match edit.map(|b|b.protocol){None=>w!("/v1/models"),Some(ImageProtocol::SeedreamSingle)=>w!("/v1/images/generations"),Some(ImageProtocol::GeminiImageChat)=>w!("/v1/chat/completions"),Some(ImageProtocol::OpenaiEdit)=>w!("/v1/images/edits")};
+  let target=match edit.map(|b|b.protocol){None=>w!("/v1/models"),Some(ImageProtocol::SeedreamSingle|ImageProtocol::OpenaiGenerate)=>w!("/v1/images/generations"),Some(ImageProtocol::GeminiImageChat)=>w!("/v1/chat/completions"),Some(ImageProtocol::OpenaiEdit)=>w!("/v1/images/edits")};
   let request=Handle::new(WinHttpOpenRequest(connection.0,if edit.is_some(){w!("POST")}else{w!("GET")},target,PCWSTR::null(),PCWSTR::null(),std::ptr::null(),flags))?;
   // No cross-origin bearer forwarding, cookies, or implicit Windows credentials.
   let disabled=(WINHTTP_DISABLE_REDIRECTS|WINHTTP_DISABLE_COOKIES|WINHTTP_DISABLE_AUTHENTICATION).to_le_bytes();

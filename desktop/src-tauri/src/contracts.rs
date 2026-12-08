@@ -228,10 +228,18 @@ fn references(items: &[ResourceRef], specs: &[RoleSpec], resources: &BTreeMap<St
     Ok(())
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TextImageInput {
+    pub description: String,
+    pub target_scene: String,
+}
+
 /// One request is ONE task. UI `each` expands a batch before admission, preserving roles.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TaskRequest {
+    #[serde(default,skip_serializing_if="Option::is_none")] pub text_input: Option<TextImageInput>,
     #[serde(default,skip_serializing_if="Option::is_none")] pub preset_version: Option<u64>,
     pub schema_version: u16, pub submission_id: String, pub batch_id: Option<String>,
     pub preset_id: String, pub capability: CapabilityRef,
@@ -239,6 +247,9 @@ pub struct TaskRequest {
 }
 impl TaskRequest {
     pub fn validate(&self, capability: &Capability, connection: &Connection, resources: &BTreeMap<String,Resource>, supported: &BTreeSet<ResourceKind>) -> Check {
+        if let Some(input)=&self.text_input {
+            if self.capability.capability_id!="image-generate" || !self.inputs.is_empty() || input.target_scene!="main" || input.description.trim().is_empty(){return Err(ContractError::InvalidInputs)}
+        }
         version(self.schema_version)?; identity(&self.submission_id)?; identity(&self.preset_id)?;
         if let Some(id) = &self.batch_id { identity(id)?; }
         capability.validate()?; connection.validate()?;

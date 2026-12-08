@@ -16,18 +16,18 @@ pub struct VersionEdit {
 #[serde(untagged)]
 enum VersionReference{Existing(String),Import((String,String))}
 struct PresetExport {prompt:String,copies:Vec<quickgen_desktop::drag_exports::DragCopy>}
-enum Operation {PreparePreset(String,mpsc::Sender<Result<PresetExport,String>>),VersionEdit(VersionEdit),AddReferencePreset(serde_json::Value,Vec<(String,String)>),ConfirmCost(quickgen_desktop::image_cost_rules::ImageCostRule),TrialRetrySave(String,String),TrialSave(String,String,String,String,Vec<String>),TrialModels,TrialFind(String,String),TrialStart(String,String,String,quickgen_desktop::image_trials::TrialSpec),ImageBudget(Option<u64>),ImageStorage(String),
+enum Operation {RegisterPresetBinding(String,quickgen_desktop::image_protocol::ImageEditPolicy,bool),PreparePreset(String,mpsc::Sender<Result<PresetExport,String>>),VersionEdit(VersionEdit),AddReferencePreset(serde_json::Value,Vec<(String,String)>),ConfirmCost(quickgen_desktop::image_cost_rules::ImageCostRule),TrialRetrySave(String,String),TrialSave(String,String,String,String,Vec<String>),TrialModels,TrialFind(String,String),TrialStart(String,String,String,quickgen_desktop::image_trials::TrialSpec),ImageBudget(Option<u64>),ImageStorage(String),
 #[cfg(feature="desktop-diagnostics")] GenerationTest(String),
 ReadImageBinding(quickgen_desktop::contracts::CapabilityRef),UnbindImagePreset(String,serde_json::Value),BindImagePreset(String,String,quickgen_desktop::image_protocol::ImageEditPolicy,quickgen_desktop::contracts::Parameters,serde_json::Value),ImageStart(String),ImageShutdown,ImageResume,ImageRetrySave(String,u32,u64),GatewayProbe(String,mpsc::Sender<Result<(quickgen_desktop::gateway_profiles::GatewayProfile,quickgen_desktop::credential_vault::Secret,String),String>>),GatewayProbeCheck(String,String,Option<Vec<String>>),GatewayList,GatewayConfigure(quickgen_desktop::gateway_profiles::GatewayProfile,quickgen_desktop::credential_vault::Secret),GatewayRotate(String,String,String,quickgen_desktop::credential_vault::Secret),GatewayRevoke(String),CopyRead(String,mpsc::Sender<Result<(String,Vec<u8>),String>>),PrepareDrag(String,mpsc::Sender<Result<quickgen_desktop::drag_exports::DragCopy,String>>),Notes,NoteCreate([f64;4],String),NoteGet(String,bool),NotePatch(String,quickgen_desktop::notes::NotePatch),
 #[cfg(feature="desktop-diagnostics")] ReviewFault(bool),
 #[cfg(feature="desktop-diagnostics")] NotesFault(String,String,bool),
-Read(String),ReadExternal(String),Import(String,String),Prepare(serde_json::Value),Verify(String),Activate(serde_json::Value),Storage,Export,Submit(Vec<quickgen_desktop::tasks::MockSubmission>),Control(quickgen_desktop::tasks::TaskControl),Feed(Option<u64>),Tasks,Scene,NodePreview(String,String),PlacePreset(u64,String,String,f64,f64),SaveScene(u64,serde_json::Value),Place(quickgen_desktop::scenes::OutputPlacement)}
+Read(String),ReadExternal(String),Import(String,String),Prepare(serde_json::Value),Verify(String),Activate(serde_json::Value),Storage,Export,Submit(Vec<quickgen_desktop::tasks::BoardSubmission>),Control(quickgen_desktop::tasks::TaskControl),Feed(Option<u64>),Tasks,Scene,NodePreview(String,String),PlacePreset(u64,String,String,f64,f64),SaveScene(u64,serde_json::Value),Place(quickgen_desktop::scenes::OutputPlacement)}
 struct ReadRequest {operation:Operation,reply:mpsc::Sender<Reply>,#[cfg(feature="desktop-diagnostics")] queued:Option<std::time::Instant>}
 #[cfg(feature="desktop-diagnostics")]
 impl Operation {
  fn trace_name(&self)->&'static str {
   match self {
-   Self::ConfirmCost(_)=>"confirm_cost_rule",Self::TrialModels=>"trial_models",
+   Self::RegisterPresetBinding(..)=>"register_preset_binding",Self::ConfirmCost(_)=>"confirm_cost_rule",Self::TrialModels=>"trial_models",
    Self::TrialSave(..)=>"trial_save",
    Self::TrialRetrySave(..)=>"trial_retry_save",
    Self::TrialFind(..)=>"trial_find",Self::TrialStart(..)=>"trial_start",
@@ -118,6 +118,7 @@ async fn dispatch(window:tauri::WebviewWindow,operation:Operation)->Reply {
                             },
                             #[cfg(feature="desktop-diagnostics")]
                             Operation::GenerationTest(action)=>(||{match action.as_str(){
+                             "manual-text"=>Ok(serde_json::json!(std::env::var_os("TEMPKIT_TEXT_FIXTURE").is_some())),
                              "performance"=>Ok(serde_json::json!({"mode":quickgen_desktop::generation_fixture::performance_mode()})),
                              "pause-scheduling" if !image_worker.busy()=>{scheduling=false;Ok(serde_json::json!(null))},
                              "resume-scheduling"=>{scheduling=true;wake=true;Ok(serde_json::json!(null))},
@@ -132,6 +133,7 @@ async fn dispatch(window:tauri::WebviewWindow,operation:Operation)->Reply {
                              "clear"=>quickgen_desktop::generation_fixture::fault(service,false),
                              _=>Err("unknown fixture action".into()),
                             }})(),
+                            Operation::RegisterPresetBinding(connection,policy,text)=>service.register_preset_binding(&connection,policy,text).and_then(|b|serde_json::to_value(b.capability.reference).map_err(|e|e.to_string())),
                             Operation::ReadImageBinding(reference)=>service.image_binding(&reference).and_then(|binding|serde_json::to_value(binding).map_err(|e|e.to_string())),
                             Operation::UnbindImagePreset(id,expected)=>crate::storage::unbind_image_preset(&app,&id,expected).map(|_|serde_json::json!(null)),
                             Operation::BindImagePreset(connection_id,preset_id,policy,parameters,expected)=>{
@@ -140,7 +142,7 @@ async fn dispatch(window:tauri::WebviewWindow,operation:Operation)->Reply {
                               let config=crate::storage::load_config(app.clone())?;
                               let card=config["abilities"].as_array().ok_or("Invalid abilities")?.iter().find(|card|card["id"].as_str()==Some(&preset_id)).ok_or("预设已不存在")?;
                               if (card["referenceResourceId"].is_string()||card["referenceResourceIds"].is_array())&&quickgen_desktop::image_protocol::ImageProtocol::for_model(&policy.model)!=quickgen_desktop::image_protocol::ImageProtocol::GeminiImageChat{return Err("此预设含参考图，请选择支持参考图输入的 Gemini Chat 模型".into())}
-                              let binding=service.register_image_binding(&connection_id,policy)?;
+                              let binding=service.register_preset_binding(&connection_id,policy,card["generationType"]=="text-to-image")?;
                               let mut task_parameters=parameters.clone();task_parameters.insert("prompt".into(),quickgen_desktop::contracts::ParameterValue::Text(card["prompt"].as_str().ok_or("预设指令无效")?.into()));
                               let preset=quickgen_desktop::contracts::Preset{schema_version:1,id:preset_id.clone(),name:card["name"].as_str().ok_or("预设名称无效")?.into(),capability:binding.capability.reference.clone(),parameters:task_parameters,cover_resource_id:None};
                               preset.validate(&binding.capability).map_err(|_|"预设参数与模型能力不匹配")?;
@@ -221,6 +223,7 @@ async fn dispatch(window:tauri::WebviewWindow,operation:Operation)->Reply {
                              let owner=format!("version-{}-{}",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(|_|"时钟无效")?.as_nanos());
                              let result=(||{
                               if matches!(edit.action.as_str(),"save"|"copy"){
+                               if edit.expected["generationType"]=="text-to-image"&&!edit.references.is_empty(){return Err("文生图预设不接受参考图".into())}
                                let mut ids=Vec::new();
                                for reference in edit.references{
                                 let id=match reference{VersionReference::Existing(id)=>id,VersionReference::Import((data,name))=>{
@@ -233,7 +236,7 @@ async fn dispatch(window:tauri::WebviewWindow,operation:Operation)->Reply {
                                let obj=edit.draft.as_object_mut().ok_or("无效预设")?;obj.remove("referenceResourceId");obj.remove("referenceResourceIds");
                                if !ids.is_empty(){edit.draft["referenceResourceIds"]=serde_json::json!(ids);}
                                if let Some((connection,policy))=edit.model{
-                                let binding=service.register_image_binding(&connection,policy)?;
+                                let binding=service.register_preset_binding(&connection,policy,edit.expected["generationType"]=="text-to-image")?;
                                 edit.draft["imageBinding"]=serde_json::to_value(binding.capability.reference).map_err(|e|e.to_string())?;
                                }
                                if let Some(reference)=edit.draft.get("imageBinding").filter(|v|!v.is_null()){
@@ -282,7 +285,7 @@ async fn dispatch(window:tauri::WebviewWindow,operation:Operation)->Reply {
                                 snapshot.as_object_mut().ok_or("scene must be an object")?.insert("configBackup".into(),backup);
                                 let id=service.prepare_migration(snapshot)?;service.copy_migration(&id)?;service.activate_migration(&id)
                             }),
-                            Operation::Submit(submissions)=>crate::storage::load_config(app.clone()).and_then(|config|serde_json::to_value(submissions.into_iter().map(|submission|service.admit_board_submission(submission,&config)).collect::<Vec<_>>()).map_err(|e|e.to_string())),
+                            Operation::Submit(submissions)=>crate::storage::load_config(app.clone()).and_then(|config|serde_json::to_value(submissions.into_iter().map(|submission|match submission{quickgen_desktop::tasks::BoardSubmission::Image(s)=>service.admit_board_submission(s,&config),quickgen_desktop::tasks::BoardSubmission::Text(s)=>service.admit_text_submission(s,&config)}).collect::<Vec<_>>()).map_err(|e|e.to_string())),
                             Operation::Tasks=>service.task_snapshot().and_then(|tasks|serde_json::to_value(tasks).map_err(|e|e.to_string())),
                             Operation::Control(command)=>service.control_mock(command).and_then(|task|serde_json::to_value(task).map_err(|e|e.to_string())),
                             Operation::Feed(after)=>service.task_feed(after).and_then(|feed|serde_json::to_value(feed).map_err(|e|e.to_string())).map(|mut feed|{feed["scheduler_error"]=serde_json::json!(scheduler_error);feed["image_work"]=serde_json::json!(image_worker.status());feed}),
@@ -409,6 +412,11 @@ pub async fn migration_activate(window:tauri::WebviewWindow,snapshot:serde_json:
     dispatch(window,Operation::Activate(snapshot)).await
 }
 #[tauri::command]
+pub async fn register_preset_binding(window:tauri::WebviewWindow,connection:String,policy:quickgen_desktop::image_protocol::ImageEditPolicy,text:bool)->Reply{
+ if !matches!(window.label(),"manager"|"library"){return Err("manager only".into())}
+ dispatch(window,Operation::RegisterPresetBinding(connection,policy,text)).await
+}
+#[tauri::command]
 pub async fn preset_model_choices(window:tauri::WebviewWindow)->Reply{
  if !matches!(window.label(),"manager"|"library"){return Err("manager only".into())}
  dispatch(window,Operation::TrialModels).await
@@ -469,7 +477,7 @@ pub async fn scene_place_output(window:tauri::WebviewWindow,placement:quickgen_d
     if window.label()!="main"{return Err("main only".into());}dispatch(window,Operation::Place(placement)).await
 }
 #[tauri::command]
-pub async fn task_submit(window:tauri::WebviewWindow,submissions:Vec<quickgen_desktop::tasks::MockSubmission>)->Reply{
+pub async fn task_submit(window:tauri::WebviewWindow,submissions:Vec<quickgen_desktop::tasks::BoardSubmission>)->Reply{
     if window.label()!="main"||submissions.is_empty()||submissions.len()>100{return Err("invalid task batch".into());}
     dispatch(window,Operation::Submit(submissions)).await
 }

@@ -15,7 +15,8 @@ fn directory(config: &Value) -> Result<Vec<Value>, String> {
     let cards = config["abilities"].as_array().ok_or("预设配置无效")?;
     let mut assets = Vec::new();
     let mut add = |card: &Value| {
-        assets.push(json!({"kind":"preset","presetType":"图生图","id":card["id"],"name":card["name"],"card":card}));
+        let kind=if card["generationType"]=="text-to-image"{"文生图"}else{"图生图"};
+        assets.push(json!({"kind":"preset","presetType":kind,"id":card["id"],"name":card["name"],"card":card}));
     };
     for (id,name,prompt) in BUILTINS {
         if config["deletedPresets"].get(id).is_some_and(|v| v != false && !v.is_null()) {continue}

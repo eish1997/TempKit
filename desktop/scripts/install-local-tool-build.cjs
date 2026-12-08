@@ -85,7 +85,7 @@ function hittable(selector) {
  const board=await webview('board');let manager;
  try{
   await until(()=>board.evaluate("typeof document.querySelector('#files')?.onchange==='function'"),'main ready');
-  const targets=await (await fetch('http://127.0.0.1:'+port+'/json/list')).json();if(!targets.some(t=>{const u=new URL(t.url);return t.type==='page'&&u.hostname==='tauri.localhost'&&u.pathname==='/manager.html';}))await board.evaluate("document.querySelector('#settings').click()");manager=await webview('manager');await until(()=>manager.evaluate("typeof document.querySelector('#settings-tools')?.onclick==='function'"),'manager ready');
+  const targets=await (await fetch('http://127.0.0.1:'+port+'/json/list')).json();if(!targets.some(t=>{const u=new URL(t.url);return t.type==='page'&&u.hostname==='tauri.localhost'&&u.pathname==='/manager.html';}))await board.evaluate("document.querySelector('#settings').click()");manager=await webview('manager');await until(()=>manager.evaluate("typeof document.querySelector('#settings-updates')?.onclick==='function'"),'manager ready');
   const invoke=(command,args={})=>manager.evaluate(`window.__TAURI__.core.invoke(${JSON.stringify(command)},${JSON.stringify(args)})`);
   const record=async()=>(await invoke('tools_read')).tools[meta.id];
   const before=await record(),beforeTools=(await invoke('tools_read')).tools;

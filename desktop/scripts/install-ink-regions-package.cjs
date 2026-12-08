@@ -84,7 +84,7 @@ function hittable(selector) {
  const board=await webview('board');let before,manager;
  try{
   await until(()=>board.evaluate("typeof document.querySelector('#files')?.onchange==='function'"),'main ready');await pause(800);
-  await board.evaluate("document.querySelector('#settings').click()");await pause(500);manager=await webview('manager');await until(()=>manager.evaluate("typeof document.querySelector('#settings-tools')?.onclick==='function'"),'manager ready');
+  await board.evaluate("document.querySelector('#settings').click()");await pause(500);manager=await webview('manager');await until(()=>manager.evaluate("typeof document.querySelector('#settings-updates')?.onclick==='function'"),'manager ready');
   const invoke=(command,args={})=>manager.evaluate(`window.__TAURI__.core.invoke(${JSON.stringify(command)},${JSON.stringify(args)})`);
   const record=async()=>(await invoke('tools_read')).tools.ink;
   before=await record();assert.equal(before.installedVersion,'1.0.5');assert.equal(before.installedSha256,'11149484530ab7c54085fc187b9186f9380cbfe86a2528fcc4df6973c9e916c4');const beforeTools=(await invoke('tools_read')).tools;

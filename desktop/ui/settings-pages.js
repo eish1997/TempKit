@@ -2,7 +2,6 @@
 window.quickgenSettingsPages={
  categories(){return [
   ['updates',window.quickgenUpdateSettings.page()],
-  ['tools',window.quickgenToolSettings.page()],
   ['shortcuts',window.quickgenShortcutSettings.page()],
   ['connections',this.connections()],
   ['storage',this.storage()]

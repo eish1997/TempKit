@@ -53,7 +53,7 @@ impl ResourceService {
     pub fn start_trial(&mut self,subject:&str,operation:&str,input:String,spec:TrialSpec)->Result<Task,String>{
         check_prompt(&spec.prompt)?;
         let policy=crate::image_protocol::ImageEditPolicy{model:spec.model,sizes:spec.size.iter().cloned().collect(),qualities:spec.quality.iter().cloned().collect(),response_format:spec.response_format.clone()};
-        let matches=|b:&crate::image_bindings::ImageBinding| b.policy.model==policy.model
+        let matches=|b:&crate::image_bindings::ImageBinding| b.capability.reference.capability_id=="image-edit" && b.policy.model==policy.model
             && spec.size.as_ref().is_none_or(|v|b.policy.sizes.contains(v))
             && spec.quality.as_ref().is_none_or(|v|b.policy.qualities.contains(v))
             && spec.response_format.as_ref().is_none_or(|v|b.policy.response_format.as_ref()==Some(v));
@@ -113,6 +113,7 @@ impl ResourceService {
             capability: capability.clone(), parameters: options.clone(), cover_resource_id: None,
         };
         let request = TaskRequest {
+            text_input:None,
             preset_version: None,
             schema_version: 1, submission_id, batch_id: None, preset_id: preset.id.clone(),
             capability, inputs: vec![ResourceRef{role:"source".into(),resource_id}], parameters: options,

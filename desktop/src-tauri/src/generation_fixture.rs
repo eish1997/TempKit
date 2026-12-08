@@ -16,7 +16,7 @@ pub fn setup(service:&mut ResourceService)->Result<CapabilityRef,String>{
   let until=Instant::now()+Duration::from_secs(120);
   while Instant::now()<until{
    let (mut stream,_)=match listener.accept(){Ok(v)=>v,Err(e) if e.kind()==std::io::ErrorKind::WouldBlock=>{std::thread::sleep(Duration::from_millis(20));continue},Err(_)=>break};
-   let _=stream.set_read_timeout(Some(Duration::from_secs(5)));let mut data=Vec::new();let mut buf=[0u8;4096];let mut valid=false;
+   let _=stream.set_read_timeout(Some(Duration::from_secs(5)));let mut data=Vec::new();let mut buf=[0u8;4096];let mut valid=false;let mut kind="edit";
    while data.len()<24*1024*1024{
     let n=match stream.read(&mut buf){Ok(0)|Err(_)=>break,Ok(n)=>n};data.extend_from_slice(&buf[..n]);
     if let Some(end)=data.windows(4).position(|v|v==b"\r\n\r\n"){
@@ -26,18 +26,37 @@ pub fn setup(service:&mut ResourceService)->Result<CapabilityRef,String>{
       let _=write!(stream,"HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",models.len(),models);
       break
      }
-     if length.is_some_and(|n|data.len()>=end+4+n){valid=data.starts_with(b"POST /v1/images/edits HTTP/1.1");break}
+     if length.is_some_and(|n|data.len()>=end+4+n){valid=data.starts_with(b"POST /v1/images/edits HTTP/1.1");
+      if data.starts_with(b"POST /v1/images/generations HTTP/1.1"){
+       kind="generate";
+       if let Ok(body)=serde_json::from_slice::<serde_json::Value>(&data[end+4..]){
+        valid=body["model"]=="fixture-image" && body["n"]==1 && body["prompt"].as_str().is_some_and(|p|p.contains("\n\n"))
+          && body.as_object().is_some_and(|o|o.keys().all(|k|matches!(k.as_str(),"model"|"n"|"prompt")));
+        if valid{if let Ok(mut file)=std::fs::OpenOptions::new().create(true).append(true).open(log.with_file_name("fixture-text-requests.jsonl")){let _=writeln!(file,"{}",body);}}
+       }
+      }
+      break}
     }
    }
    if data.starts_with(b"GET /v1/models HTTP/1.1"){continue}
-   if let Ok(mut file)=std::fs::OpenOptions::new().create(true).append(true).open(&log){let _=writeln!(file,"{}",if valid{"edit"}else{"invalid"});let _=file.sync_all();}
+   if let Ok(mut file)=std::fs::OpenOptions::new().create(true).append(true).open(&log){let _=writeln!(file,"{}",if valid{kind}else{"invalid"});let _=file.sync_all();}
    if valid{if performance{std::thread::sleep(Duration::from_secs(3));}let _=write!(stream,"HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",response.len(),response);}
   }
  }).map_err(|e|e.to_string())?;
  service.configure_gateway(crate::gateway_profiles::GatewayProfile{schema_version:1,profile_id:"fixture".into(),connection_id:"fixture".into(),account_id:"synthetic".into(),base_url:format!("http://{address}")},crate::credential_vault::Secret::from_bytes(b"synthetic-fixture-token".to_vec()))?;
  service.record_gateway_check("fixture",Some(vec!["fixture-image".into()]))?;
  let binding=service.register_image_binding("fixture",crate::image_protocol::ImageEditPolicy{model:"fixture-image".into(),sizes:vec![],qualities:vec![],response_format:None})?;
- service.establish_image_budget(2)?;service.approve_image_cost(&binding.capability.reference,1,crate::image_budget::now_s()?+3600)?;
+ let text=service.register_preset_binding("fixture",binding.policy.clone(),true)?;
+ let limit=match std::env::var("TEMPKIT_TEXT_FIXTURE").as_deref(){Ok("batch")=>40,Ok(_)=>3,Err(_)=>2};
+ service.establish_image_budget(limit)?;
+ service.approve_image_cost(&text.capability.reference,1,crate::image_budget::now_s()?+3600)?;
+ service.store.connection.execute_batch("CREATE TRIGGER fixture_reserve BEFORE UPDATE OF state ON attempts
+ WHEN OLD.state='queued' AND NEW.state='running' AND EXISTS(SELECT 1 FROM image_task_bindings WHERE task_id=NEW.task_id AND json_extract(binding_json,'$.capability.reference.connection_id')='fixture')
+ BEGIN
+ SELECT CASE WHEN (SELECT count(*) FROM image_budget_reservations)>=(SELECT limit_micros FROM image_budget WHERE id=1) THEN RAISE(ABORT,'模拟额度不足') END;
+ INSERT INTO image_budget_reservations SELECT NEW.task_id,NEW.attempt,a.id,1 FROM image_cost_approvals a JOIN image_task_bindings b ON b.task_id=NEW.task_id WHERE a.connection_id='fixture' AND a.capability_id=json_extract(b.binding_json,'$.capability.reference.capability_id') AND a.revision=json_extract(b.binding_json,'$.capability.reference.revision') LIMIT 1;
+ END;").map_err(|e|e.to_string())?;
+service.approve_image_cost(&binding.capability.reference,1,crate::image_budget::now_s()?+3600)?;
  Ok(binding.capability.reference)
 }
 pub fn fault(service:&mut ResourceService,enabled:bool)->Result<serde_json::Value,String>{
@@ -59,12 +78,15 @@ pub fn start_download(service:&ResourceService)->Result<serde_json::Value,String
  image.write_to(&mut png,image::ImageFormat::Png).map_err(|e|e.to_string())?;let bytes=png.into_inner();
  std::thread::Builder::new().name("isolated-download-fixture".into()).spawn(move||{
   let deadline=Instant::now()+Duration::from_secs(120);
+  let mut requests=0;
   while Instant::now()<deadline{
    let(mut stream,_)=match listener.accept(){Ok(v)=>v,Err(e) if e.kind()==std::io::ErrorKind::WouldBlock=>{std::thread::sleep(Duration::from_millis(20));continue},Err(_)=>break};let _=stream.set_read_timeout(Some(Duration::from_secs(5)));
    let mut headers=Vec::new();let mut byte=[0u8;1];while !headers.ends_with(b"\r\n\r\n")&&headers.len()<16384{if stream.read_exact(&mut byte).is_err(){break}headers.push(byte[0]);}
    let headers=String::from_utf8_lossy(&headers).to_ascii_lowercase();let valid=headers.starts_with("get /output http/1.1")&&!headers.contains("authorization:")&&!headers.contains("cookie:");
    if let Ok(mut file)=std::fs::OpenOptions::new().create(true).append(true).open(root.join("fixture-downloads.txt")){let _=writeln!(file,"{}",if valid{"get"}else{"invalid"});let _=file.sync_all();}
-   if valid&&root.join("fixture-download-ready").exists(){let _=write!(stream,"HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",bytes.len());let _=stream.write_all(&bytes);}else{let _=stream.write_all(b"HTTP/1.1 503 Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");}
+   requests+=1;
+   let fail_once=std::fs::remove_file(root.join(format!("fixture-fail-download-{requests}"))).is_ok();
+   if valid&&!fail_once&&root.join("fixture-download-ready").exists(){let _=write!(stream,"HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",bytes.len());let _=stream.write_all(&bytes);}else{let _=stream.write_all(b"HTTP/1.1 503 Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");}
   }
  }).map_err(|e|e.to_string())?;Ok(serde_json::json!({"started":true}))
 }

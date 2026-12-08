@@ -83,7 +83,7 @@ function hittable(selector) {
  const board=await webview('board');let ink,manager;
  try{
   await until(()=>board.evaluate("typeof document.querySelector('#files')?.onchange==='function'"),'main ready');await pause(700);
-  await board.evaluate("document.querySelector('#settings').click()");await pause(500);manager=await webview('manager');await until(()=>manager.evaluate("typeof document.querySelector('#settings-tools')?.onclick==='function'"),'manager ready');
+  await board.evaluate("document.querySelector('#settings').click()");await pause(500);manager=await webview('manager');await until(()=>manager.evaluate("typeof document.querySelector('#settings-updates')?.onclick==='function'"),'manager ready');
   const invoke=async(command,args={})=>{if(command.startsWith('ink_')){const state=await manager.evaluate("window.__TAURI__.core.invoke('tools_read')");args={...args,toolGeneration:state.runtime.ink.generation};}return (command.startsWith('tools_')?manager:board).evaluate(`window.__TAURI__.core.invoke(${JSON.stringify(command)},${JSON.stringify(args)})`)};
   const packageDir=path.resolve(__dirname,'../dist/ink-viewport/packages'),file=fs.readdirSync(packageDir).find(n=>n.startsWith('ink-1.0.5-'));
   const old=Array.from(fs.readFileSync(path.resolve(__dirname,'../dist/tool-plugins/f60acca653ac/ink-1.0.4-dded496a41c9.qgtool')));

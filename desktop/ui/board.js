@@ -1,5 +1,6 @@
 (async()=>{
 const $=id=>document.getElementById(id),icon=name=>quickgenIcons[name]||quickgenIcons['plus'];
+$('notes-entry').innerHTML=window.quickgenNoteStackMarkup;
 document.querySelectorAll('[data-icon]').forEach(el=>el.innerHTML=icon(el.dataset.icon));
 const rawInvoke=window.__TAURI__.core.invoke;
 let notesBinding=null;
@@ -31,11 +32,24 @@ function persistDurable(){
  });
  return next;
 }
-async function submitDurable(j){
+function jobSubmission(j){
+ const submission={submission_id:j.submissionId,preset_id:j.card.el.dataset.preset};
+ if(j.input.kind==='text')Object.assign(submission,{description:j.input.name,target_scene:j.targetScene,preset_version:j.presetVersion,batch_id:j.batchId,expected_parameters:j.expectedParameters});
+ else Object.assign(submission,{batch_id:j.batchId||null,resource_id:j.input.resourceId,simulate_failure:!!j.fail});
+ return submission;
+}
+function submitDurable(job){return submitJobs([job]);}
+async function submitJobs(batch){
  await persistDurable();
- const results=await invoke('task_submit',{submissions:[{submission_id:j.submissionId,batch_id:j.batchId||null,preset_id:j.card.el.dataset.preset,resource_id:j.input.resourceId,simulate_failure:!!j.fail}]});
- if(results[0].Err){j.state='failed';j.admissionError=results[0].Err;throw Error(results[0].Err)}
- j.hostTaskId=results[0].Ok.id;taskMirror.apply(results[0].Ok);delete j.admissionError;await persistDurable();
+ const results=await invoke('task_submit',{submissions:batch.map(jobSubmission)});
+ for(const [i,job] of batch.entries()){
+  const result=results[i];
+  if(result.Err){job.state='failed';job.admissionError=result.Err;continue;}
+  job.hostTaskId=result.Ok.id;taskMirror.apply(result.Ok);delete job.admissionError;
+ }
+ await persistDurable();
+ const failed=results.find(result=>result.Err);
+ if(failed)throw Error(failed.Err);
 }
 function durableAction(j,action){return trackBoardWork(durableActionWork(j,action));}
 async function durableActionWork(j,action){try{
@@ -62,10 +76,10 @@ async function syncDurableTasks(){
   for(const task of taskMirror.tasks.values()){
    let j=jobs.find(j=>j.hostTaskId===task.id||j.submissionId===task.request.submission_id);
    if(!j&&task.state!=='succeeded'){
-    const input=items.find(i=>i.resourceId===task.request.inputs[0]?.resource_id)||{id:'task-input-'+task.id,resourceId:task.request.inputs[0]?.resource_id,name:'原图',x:0,y:0};
+    const input=task.request.capability.capability_id==='image-generate'?{kind:'text',name:task.request.text_input?.description||task.request.parameters.prompt,x:0,y:0}:items.find(i=>i.resourceId===task.request.inputs[0]?.resource_id)||{id:'task-input-'+task.id,resourceId:task.request.inputs[0]?.resource_id,name:'原图',x:0,y:0};
     const trial=task.request.preset_id==='tempkit-codex-trial'&&task.request.submission_id.startsWith('trial-');
     const card=trial?{name:'Codex 试跑 · '+task.id.slice(5,13),prompt:task.request.parameters.prompt,el:{dataset:{preset:task.request.preset_id}}}:cards.get(task.request.preset_id)||{name:'已移除能力',prompt:'',el:{dataset:{preset:task.request.preset_id}}};
-    j={id:++jobId,hostTaskId:task.id,submissionId:task.request.submission_id,input:{...input,src:await imageSource(input.resourceId)},card,...freeResultPosition(input)};jobs.push(j);changed=true;
+    j={id:++jobId,hostTaskId:task.id,submissionId:task.request.submission_id,input:input.resourceId?{...input,src:await imageSource(input.resourceId)}:input,card,...freeResultPosition(input)};jobs.push(j);changed=true;
    }
    if(j){
     const state=task.state==='succeeded'?'done':task.state;
@@ -127,10 +141,10 @@ let panelLayout,panelMotion,externalDragging=false,blurTimer;
 const dropGate=quickgenBoardMotion.createGate();
 let nativeTimer,nativeBusy=false,nativeDirty=false,nativeWaiters=[],managerOpening=false;
 const cards=new Map();
-function renderCards(abilities){cards.clear();$('abilities').replaceChildren();for(const ability of abilities){if(ability.panelHidden)continue;const card=document.createElement('div'),img=document.createElement('img'),label=document.createElement('span');card.className='ability';card.dataset.preset=ability.id;card.setAttribute('aria-label',ability.name+'：拖入图片执行，右键设置参数');img.src=ability.cover||src(presets.some(p=>p[0]===(ability.coverPreset||ability.id))?(ability.coverPreset||ability.id):'clay');img.alt='';label.textContent=ability.name;card.append(img,label);card.tabIndex=0;
- const showOptions=e=>{e.preventDefault();e.stopPropagation();openCardOptions(card,ability);};
+function renderCards(abilities){cards.clear();$('abilities').replaceChildren();for(const ability of abilities){if(ability.panelHidden)continue;const card=document.createElement('div'),img=document.createElement('img'),label=document.createElement('span');card.className='ability';card.dataset.preset=ability.id;const text=ability.generationType==='text-to-image';card.setAttribute('aria-label',ability.name+(text?'：文生图，输入描述生成':'：图生图，拖入图片执行')+'，单击设置参数，右键移出面板');img.src=ability.cover||src(presets.some(p=>p[0]===(ability.coverPreset||ability.id))?(ability.coverPreset||ability.id):'clay');img.alt='';label.textContent=ability.name+(text?" · 文生图":" · 图生图");card.append(img,label);card.tabIndex=0;
+ const showOptions=e=>{e.preventDefault();e.stopPropagation();openRemovalMenu(card,ability);};
  card.oncontextmenu=showOptions;
- card.onkeydown=e=>{if(e.key==='ContextMenu'||(e.shiftKey&&e.key==='F10'))showOptions(e);};
+ card.onkeydown=e=>{if(e.key==='ContextMenu'||(e.shiftKey&&e.key==='F10'))showOptions(e);else if(['Enter',' '].includes(e.key)){e.preventDefault();openCardOptions(card,ability);}};
  img.draggable=false;
  card.onpointerdown=e=>{if(e.button===0&&!cardPress){e.preventDefault();card.focus({preventScroll:true});cardPress={id:ability.id,card,binding:ability.imageBinding||null,x:e.clientX,y:e.clientY,pointer:e.pointerId,moved:false};watchCardBoundary(cardPress);}};
  $('abilities').append(card);cards.set(ability.id,{ability,el:card,name:ability.name,prompt:ability.prompt})}}
@@ -191,7 +205,7 @@ document.addEventListener('pointermove',e=>{
 document.addEventListener('pointerup',e=>{
  const start=cardPress;if(!start||start.pointer!==e.pointerId)return;
  releaseCard(start);
- if(!start.moved&&Math.hypot(e.clientX-start.x,e.clientY-start.y)<=4)return;
+ if(!start.moved&&Math.hypot(e.clientX-start.x,e.clientY-start.y)<=4){if(start.card.contains(e.target))openCardOptions(start.card,cards.get(start.id).ability);return;}
  finishCardDrop(start,e.clientX,e.clientY);
 },true);
 function finishCardDrop(start,x,y){
@@ -210,12 +224,56 @@ document.addEventListener('keydown',e=>{
 },true);
 let optionsPanel=null,saveQueue=Promise.resolve();
 function closeCardOptions(){if(optionsPanel){optionsPanel.remove();optionsPanel=null;syncNativeSoon();}}
-async function openCardOptions(card,ability){
+const descriptionDrafts=new Map();
+function addTextControls(panel,card){
+ const id=card.ability.id,input=document.createElement('textarea'),button=document.createElement('button');
+ panel.classList.add('text-image-input');button.className='generate-text-image';
+ input.setAttribute('aria-label','本次描述');input.placeholder='本次描述';input.value=descriptionDrafts.get(id)||'';
+ const refreshButton=()=>{button.disabled=!input.value.trim()||panel.hasAttribute('aria-busy');};
+ input.oninput=()=>{descriptionDrafts.set(id,input.value);refreshButton();};
+ button.type='button';button.textContent='生成';button.disabled=!input.value.trim();
+ let composing=false,lastSubmission=null;
+ input.addEventListener('compositionstart',()=>{composing=true;});
+ input.addEventListener('compositionend',()=>{composing=false;});
+ button.onclick=()=>{
+  if(composing||!input.value.trim()||!storageReady||quitting||button.disabled||panel.hasAttribute('aria-busy'))return;
+  if(!card.ability.imageBinding){notice('请先绑定文生图模型');return;}
+  if(lastSubmission&&performance.now()-lastSubmission.time<500&&lastSubmission.value===input.value)return;
+  lastSubmission={value:input.value,time:performance.now()};button.disabled=true;
+  const source={kind:'text',name:input.value,x:0,y:0};
+  const added=createBatch([source],card,{targetScene:'main',presetVersion:card.ability.activeVersion||1,expectedParameters:structuredClone(card.ability.imageParameters||{})});
+  trackBoardWork(submitJobs(added).then(syncDurableTasks).catch(error=>{notice(String(error));renderJobs();}).finally(refreshButton));
+ };
+ input.addEventListener('keydown',e=>{if(composing||e.isComposing)e.stopPropagation();});
+ panel.append(input,button);input.focus({preventScroll:true});
+ const expand=()=>{
+  if(panel.classList.contains('description-expanded'))return;
+  panel.classList.add('description-expanded');
+  placeCardPanel(panel,card.el);
+ };
+ input.addEventListener('click',expand);
+ input.addEventListener('focus',expand);
+ input.addEventListener('beforeinput',expand);
+ return button;
+}
+function createCardPanel(card){
  closeCardOptions();
  const panel=document.createElement('div');panel.className='card-options';optionsPanel=panel;
+ document.body.append(panel);panel.tabIndex=-1;
+ panel.onkeydown=e=>{if(e.key==='Escape'){e.stopPropagation();closeCardOptions();card.focus({preventScroll:true});}};
+ panel.oncontextmenu=e=>e.preventDefault();
+ return panel;
+}
+function placeCardPanel(panel,card){
+ const r=card.getBoundingClientRect(),{width:w,height:h}=panel.getBoundingClientRect();
+ panel.style.left=Math.max(4,Math.min(innerWidth-w-4,r.right+w+6<=innerWidth?r.right+5:r.left-w-5))+'px';
+ panel.style.top=Math.max(4,Math.min(innerHeight-h-4,r.top))+'px';syncNativeSoon();
+}
+function openRemovalMenu(card,ability){
+ const panel=createCardPanel(card);panel.classList.add('card-removal-menu');
  const remove=document.createElement('button');
  remove.className='remove-panel-card';remove.type='button';remove.title='移出面板';remove.setAttribute('aria-label',remove.title);
- remove.innerHTML=icon('square-minus');remove.querySelector('svg').setAttribute('aria-hidden','true');
+ remove.innerHTML=icon('square-minus');remove.querySelector('svg').setAttribute('aria-hidden','true');remove.append('移出面板');
  remove.onclick=()=>{
   if(remove.disabled)return;
   remove.disabled=true;
@@ -224,14 +282,17 @@ async function openCardOptions(card,ability){
    .catch(error=>{remove.disabled=false;notice('移出失败：'+String(error));});
   trackBoardWork(saveQueue);
  };
- panel.append(remove);document.body.append(panel);panel.tabIndex=-1;panel.focus({preventScroll:true});
- panel.onkeydown=e=>{if(e.key==='Escape'){e.stopPropagation();closeCardOptions();card.focus({preventScroll:true});}};
- panel.oncontextmenu=e=>e.preventDefault();
- const place=()=>{const r=card.getBoundingClientRect(),{width:w,height:h}=panel.getBoundingClientRect();
- panel.style.left=Math.max(4,Math.min(innerWidth-w-4,r.right+w+6<=innerWidth?r.right+5:r.left-w-5))+'px';
- panel.style.top=Math.max(4,Math.min(innerHeight-h-4,r.top))+'px';syncNativeSoon();};
+ panel.append(remove);placeCardPanel(panel,card);remove.focus({preventScroll:true});
+}
+async function openCardOptions(card,ability,descriptionExpanded=false){
+ const panel=createCardPanel(card);
+ if(descriptionExpanded)panel.classList.add('description-expanded');
+ const generate=ability.generationType==='text-to-image'?addTextControls(panel,cards.get(ability.id)):null;
+ if(!generate)panel.focus({preventScroll:true});
+ placeCardPanel(panel,card);
+ let pending=0;
  const row=(name,choices,current,field)=>{
- const group=document.createElement('div');group.setAttribute('role','group');group.setAttribute('aria-label',name);panel.insertBefore(group,remove);
+ const group=document.createElement('div');group.setAttribute('role','group');group.setAttribute('aria-label',name);panel.insertBefore(group,generate);
  if(field==='outputCount'&&current===3)group.setAttribute('aria-description','此预设沿用原有的每张生成 3 张设置');
  for(const [title,value,disabled=false] of choices){const button=document.createElement('button');button.textContent=title;button.disabled=disabled;button.setAttribute('aria-pressed',String(!disabled&&value===current));
  button.title=disabled?'当前模型或尺寸不支持此选项':field==='aspect'?'目标画幅，实际输出可能接近此比例':title;if(value===null){
@@ -240,17 +301,22 @@ async function openCardOptions(card,ability){
  }
  group.append(button);
  button.onclick=()=>{if(!field)return;
+ pending++;panel.setAttribute('aria-busy','true');if(generate)generate.disabled=true;
  saveQueue=saveQueue.then(async()=>{await invoke('update_panel_card',{id:ability.id,field,value,expectedVersion:ability.activeVersion||1,expectedBinding:ability.imageBinding||null});
- if(field==='size'){ability.imageParameters={...ability.imageParameters,size:value};ability.panelAspect="follow";}else if(field==='aspect')ability.panelAspect=value;else ability[field]=value;
- if(field==='size'&&optionsPanel===panel){queueMicrotask(()=>{if(optionsPanel===panel)openCardOptions(card,ability);});}
+ if(field==='size'){
+  ability.imageParameters={...ability.imageParameters};
+  if(value===null)delete ability.imageParameters.size;else ability.imageParameters.size=value;
+  ability.panelAspect="follow";
+ }else if(field==='aspect')ability.panelAspect=value;else ability[field]=value;
+ if(field==='size'&&optionsPanel===panel){queueMicrotask(()=>{if(optionsPanel===panel)openCardOptions(card,ability,panel.classList.contains('description-expanded'));});}
  for(const b of group.querySelectorAll('button'))b.setAttribute('aria-pressed',String(b===button));
- }).catch(error=>notice('保存失败：'+String(error)));trackBoardWork(saveQueue);};}};
+ }).catch(error=>notice('保存失败：'+String(error))).finally(()=>{if(!--pending){panel.removeAttribute('aria-busy');if(generate)generate.disabled=!panel.querySelector('textarea').value.trim();}});trackBoardWork(saveQueue);};}};
  try{
  await saveQueue;
  const binding=ability.imageBinding?await invoke('gateway_image_binding',{reference:ability.imageBinding}):null;
  if(optionsPanel!==panel)return;
- renderPresetParameters(binding,ability,row);place();
- }catch(error){if(optionsPanel===panel){place();notice(String(error));}}
+ renderPresetParameters(binding,ability,row);placeCardPanel(panel,card);
+ }catch(error){if(optionsPanel===panel){placeCardPanel(panel,card);notice(String(error));}}
 }
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&optionsPanel){e.stopPropagation();closeCardOptions();}});
 window.addEventListener('resize',closeCardOptions);
@@ -563,7 +629,7 @@ function clearDesktopPeek(){desktopPeekIds.clear();paintDesktopPeek()}
 function setPanelVisible(visible,instant=false){if(!panelMotion){$('dock').hidden=!visible;$('notch').hidden=visible;return Promise.resolve(true)}if(visible===panelMotion.visible&&!panelMotion.active)return Promise.resolve(true);if(visible)dropGate.opening();else dropGate.closed();return panelMotion.set(visible,instant).then(done=>{if(done&&visible)dropGate.expanded();return done})}
 function restorePanel(instant=false){return setPanelVisible(true,instant)}
 function collapse(instant=false){hideCanvas();setPanelVisible(false,instant);syncNativeSoon()}
-function targetAt(x,y){return [...cards.values()].find(card=>{const r=card.el.getBoundingClientRect();return x>=r.left&&x<=r.right&&y>=r.top&&y<=r.bottom})}
+function targetAt(x,y){return [...cards.values()].find(card=>{if(card.ability.generationType==="text-to-image")return false;const r=card.el.getBoundingClientRect();return x>=r.left&&x<=r.right&&y>=r.top&&y<=r.bottom})}
 function highlight(card){cards.forEach(c=>c.el.classList.toggle('target',c===card))}
 function freeResultPosition(input){
  const occupied=[...items,...jobs.filter(j=>j.state!=='done')],size=imageSize(input),panel=$('dock').getBoundingClientRect();
@@ -598,13 +664,22 @@ function renderJobs(){saveSoon();renderedImageWork=JSON.stringify(taskMirror.ima
  const pending=jobs.filter(j=>(j.state==='running'||j.state==='queued')&&!jobSaveFailed(j)).length,failed=jobs.filter(j=>j.state==='failed'||j.failure?.stage==='archive'||jobSaveFailed(j)).length;
  $('receipt-show').hidden=!jobs.some(j=>j.hidden&&j.state!=='done');
  if(!jobs.length)hints.clear('tasks');
- if(jobs.length){$('receipt').hidden=false;$('receipt-name').textContent=pending?pending+' 张处理中':failed?failed+' 张失败':jobs.some(j=>j.state!=='done')?'有未完成任务':'全部完成';$('receipt').querySelector('span').textContent=(jobs.every(jobIsMock)?'逐张模拟':'逐张处理')+' · '+jobs.filter(j=>j.state==='done').length+' 张完成';$('receipt-image').src=jobs.at(-1).input.src;hints.set('tasks',{priority:10});}
+ if(jobs.length){$('receipt').hidden=false;$('receipt-name').textContent=pending?pending+' 张处理中':failed?failed+' 张失败':jobs.some(j=>j.state!=='done')?'有未完成任务':'全部完成';$('receipt').querySelector('span').textContent=(jobs.every(jobIsMock)?'逐张模拟':'逐张处理')+' · '+jobs.filter(j=>j.state==='done').length+' 张完成';const thumb=$('receipt-image'),src=jobs.at(-1).input.src;thumb.hidden=!src;if(src)thumb.src=src;else thumb.removeAttribute('src');hints.set('tasks',{priority:10});}
+}
+function createBatch(inputs,card,fields,failFirst=false){
+ const added=[],batchId=crypto.randomUUID();
+ for(const input of inputs){
+  for(let copy=0;copy<(card.ability?.outputCount||1);copy++){
+   const job={id:++jobId,submissionId:crypto.randomUUID(),batchId,input:{...input},card,state:'queued',fail:failFirst&&!added.length,...fields,...freeResultPosition(input)};
+   added.push(job);jobs.push(job);
+  }
+ }
+ renderJobs();return added;
 }
 function simulate(inputs,card){
  if(!storageReady){notice('画板尚未恢复，无法提交任务');return;}
  const failFirst=$('simulate-failure').checked;$('simulate-failure').checked=false;
- const added=[],batchId=crypto.randomUUID();inputs.flatMap(input=>Array(card.ability?.outputCount||1).fill(input)).forEach((input,index)=>{const position=freeResultPosition(input);const job={id:++jobId,input:{...input},card,state:'queued',fail:failFirst&&index===0,...position};job.submissionId=crypto.randomUUID();job.batchId=batchId;added.push(job);jobs.push(job)});
- renderJobs();
+ const added=createBatch(inputs,card,{},failFirst);
  trackBoardWork((async()=>{for(const job of added){try{await submitDurable(job)}catch(error){notice(String(error));renderJobs()}}await syncDurableTasks();})());
 }
 async function dragOut(item){
@@ -1043,7 +1118,7 @@ async function initStorage(){
  }
  if(state?.version!==1||state.resourceSchemaVersion!==1)throw Error('资源场景版本不受支持，请保留本地数据');
  durable=!!state?.resourceSchemaVersion;
- if(durable){sceneClient.current=structuredClone(state);lastLocalScene=structuredClone(state);state=structuredClone(state);for(const item of state.items)item.src=await imageSource(item.resourceId);for(const job of state.jobs)job.input.src=await imageSource(job.input.resourceId);}
+ if(durable){sceneClient.current=structuredClone(state);lastLocalScene=structuredClone(state);state=structuredClone(state);for(const item of state.items)item.src=await imageSource(item.resourceId);for(const job of state.jobs)if(job.input.resourceId)job.input.src=await imageSource(job.input.resourceId);}
  if(state?.version===1){presetNodes.push(...(state.presetNodes||[]));flowEdges.push(...(state.flowEdges||[]));items.splice(0,items.length,...state.items);jobs.splice(0,jobs.length,...state.jobs.map(j=>({...j,card:{name:j.abilitySnapshot?.name||'已移除能力',prompt:j.abilitySnapshot?.prompt||'',el:{dataset:{preset:j.preset}}}})).filter(j=>j.card));boardBackground=['gray','white','black'].includes(state.boardBackground)?state.boardBackground:'gray';paintBoardBackground();scale=state.scale;tx=state.tx;ty=state.ty;placed=state.placed;nextId=state.nextId;jobId=state.jobId;pinned=state.pinned;selection.clear();state.selection.forEach(id=>{if(items.some(i=>i.id===id))selection.add(id)});selected=state.selected;document.body.classList.toggle('light',state.light);$('pin').setAttribute('aria-pressed',String(pinned));if(state.open){showCanvas();setPassThrough(state.passthrough,true)}}
  storageReady=true;
  if(durable){await taskMirror.sync();for(const job of jobs)if(job.submissionId&&!job.hostTaskId){try{await submitDurable(job)}catch(error){notice(String(error))}}setInterval(syncDurableTasks,500);}
@@ -1131,7 +1206,7 @@ panelMotion=quickgenBoardMotion.mount({dock:$('dock'),notch:$('notch'),prepare:s
 const boardCapacity=diagnostic==='reliable-capacity'&&(await invoke('storage_status')).isolated;
 const boardRehearsal=diagnostic==='reliable-rehearsal'&&(await invoke('storage_status')).isolated;
 if(boardRehearsal){await new Promise((resolve,reject)=>{const script=document.createElement('script');script.src='board-rehearsal.js';script.onload=resolve;script.onerror=reject;document.head.append(script)});await quickgenBoardRehearsal.seed();}
-const generationRecovery=diagnostic==='generation-recovery'&&(await invoke('storage_status')).isolated;
+const generationRecovery=diagnostic==='generation-recovery'&&(await invoke('storage_status')).isolated&&!await invoke('generation_test',{action:'manual-text'});
 const boardReview=diagnostic==='reliable-review'&&(await invoke('storage_status')).isolated;
 const boardSmoke=diagnostic==='reliable-base'&&(await invoke('storage_status')).isolated;
 if(boardCapacity){await new Promise((resolve,reject)=>{const script=document.createElement('script');script.src='board-capacity.js';script.onload=resolve;script.onerror=reject;document.head.append(script)});await quickgenBoardCapacity.seed();}
@@ -1159,7 +1234,7 @@ if(diagnostic==='notes-fault'&&(await invoke('storage_status')).isolated){await 
 if(diagnostic==='notes-capacity'&&(await invoke('storage_status')).isolated){await new Promise((resolve,reject)=>{const script=document.createElement('script');script.src='notes-capacity.js';script.onload=resolve;script.onerror=reject;document.head.append(script)});quickgenNotesCapacity.run({set:async value=>{await switchNotes(value);if(notesMode.active!==value)throw Error('notes mode transition failed');},active:()=>notesMode.active});}
 if(diagnostic==='tool-protocol'&&(await invoke('storage_status')).isolated){
  let result;
- try{await manager('settings');result={ok:true,probe:await invoke('tools_protocol_probe'),flushExit:true};}
+ try{await manager('library');result={ok:true,probe:await invoke('tools_protocol_probe'),flushExit:true};}
  catch(error){result={ok:false,error:String(error)};}
  await invoke('board_smoke_finish',{result});
 }

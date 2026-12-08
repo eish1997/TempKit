@@ -13,6 +13,11 @@ fn validate(section:&str,value:&Value)->Result<(),String>{
  for (key,min,max) in [("fraction",0.,1.),("width",120.,20000.),("height",120.,20000.),("heightIndex",0.,3.)] {let n=value[key].as_f64().ok_or("Invalid layout")?;if !n.is_finite()||n<min||n>max||(key=="heightIndex"&&n.fract()!=0.){return Err("Invalid layout range".into())}}
  },
  "abilities"=>{let entries=value.as_array().ok_or("Invalid abilities")?;let mut ids=std::collections::HashSet::new();for item in entries{
+ if item.get("generationType").is_some() && !matches!(item["generationType"].as_str(),Some("image-to-image"|"text-to-image")){return Err("无效的预设类型".into())}
+ if item["generationType"]=="text-to-image" && (item["referenceResourceId"].is_string() || item["referenceResourceIds"].as_array().is_some_and(|ids|!ids.is_empty())){return Err("文生图预设不接受参考图".into())}
+ if let Some(binding)=item.get("imageBinding").filter(|v|!v.is_null()){
+  if (item["generationType"]=="text-to-image")!=(binding["capability_id"]=="image-generate"){return Err("绑定能力与预设类型不匹配".into())}
+ }
  for (key,max) in [("id",128),("name",24),("prompt",2000)] {let text=item[key].as_str().ok_or("Invalid ability")?;if text.trim().is_empty()||text.chars().count()>max{return Err("能力字段不能为空或超出长度".into())}}
  if !item["id"].as_str().unwrap().chars().all(|c|c.is_ascii_alphanumeric()||c=='-'){return Err("Invalid ability ID".into())}
  if let Some(file)=item["coverFile"].as_str(){if file.contains('/')||file.contains('\\')||file.contains("..") {return Err("Invalid cover file".into())}}
@@ -233,7 +238,7 @@ pub(crate) fn edit_version(app:&tauri::AppHandle,expected:&Value,action:&str,dra
  if copy && entries.iter().any(|c|c["id"]==new_id){return Err("副本标识已存在".into())}
  if action=="save"{card["versions"].as_array_mut().unwrap().push(value.clone());card["activeVersion"]=json!(card["versions"].as_array().unwrap().len());}
  if matches!(action,"switch"|"deleteVersion"){card["activeVersion"]=json!(selected);}
- if copy{card=json!({"id":new_id,"panelHidden":true,"versions":[value.clone()],"activeVersion":1});}
+ if copy{let kind=card.get("generationType").cloned();card=json!({"id":new_id,"panelHidden":true,"versions":[value.clone()],"activeVersion":1});if let Some(kind)=kind{card["generationType"]=kind;}}
  let obj=card.as_object_mut().unwrap();
  for key in VERSION_FIELDS.iter().copied().chain(["coverFile","coverWarning"]){obj.remove(key);}
  obj.append(value.as_object_mut().ok_or("无效版本")?);

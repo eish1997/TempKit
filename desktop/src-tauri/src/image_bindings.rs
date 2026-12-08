@@ -45,6 +45,7 @@ impl ResourceService{
   let exists:bool=self.store.connection.query_row("SELECT EXISTS(SELECT 1 FROM tasks WHERE submission_id=?1)",[&submission.submission_id],|r|r.get(0)).map_err(|e|e.to_string())?;
   if exists{return self.admit_mock(submission,config)}
   let card=config["abilities"].as_array().ok_or("missing abilities")?.iter().find(|card|card["id"].as_str()==Some(&submission.preset_id)).ok_or("preset unavailable")?;
+  if card["generationType"]=="text-to-image"{return Err("文生图预设需要输入本次描述".into())}
   if card.get("imageBinding").is_some_and(|value|!value.is_null()){
    self.admit_configured_image(submission,config)
   }else if (card["referenceResourceId"].is_string()||card["referenceResourceIds"].is_array()){Err("此预设含参考图，请先绑定支持参考图的 Gemini Chat 模型".into())}else{self.admit_mock(submission,config)}
@@ -76,6 +77,10 @@ impl ResourceService{
   if connection.status!=ConnectionStatus::Ready||connection.profile_id!=binding.profile_id{return Err("image connection is not ready".into())}
   let profile=self.gateway_profile(&binding.profile_id)?;profile.bind(&connection)?;
   let secret=self.gateway_secret(&connection.id)?;
+  let body=if binding.capability.reference.capability_id=="image-generate"{
+   if !task.request.inputs.is_empty(){return Err("文生图不能携带图片输入".into())}
+   binding.protocol.build_text(&binding.policy,&task.request.parameters)?
+  }else{
   let input=task.request.inputs.first().ok_or("image input missing")?;
   let(record,bytes)=self.read(&input.resource_id)?;
   let boundary=format!("quickgen-{}-{}",task.id,task.attempt);
@@ -83,7 +88,8 @@ impl ResourceService{
   let boundary=format!("qg-{:x}",Sha256::digest(boundary.as_bytes()));
   let extras=task.request.inputs.iter().filter(|i|i.role=="reference").map(|i|self.read(&i.resource_id)).collect::<Result<Vec<_>,_>>()?;
   let refs=extras.iter().map(|(record,bytes)|(record.resource.mime.as_str(),bytes.as_slice())).collect::<Vec<_>>();
-  let body=binding.protocol.build_with_reference(&binding.policy,&task.request.parameters,&record.resource.mime,&bytes,&boundary,&refs)?;
+  binding.protocol.build_with_reference(&binding.policy,&task.request.parameters,&record.resource.mime,&bytes,&boundary,&refs)?
+  };
   let previous=task.event_version;task.state=TaskState::Running;task.event_version=previous.checked_add(1).ok_or("event version overflow")?;task.failure=None;
   let tx=self.store.connection.transaction().map_err(|e|e.to_string())?;
   let changed=tx.execute("UPDATE attempts SET state='running',event_version=?4,execution_count=execution_count+1 WHERE task_id=?1 AND attempt=?2 AND event_version=?3 AND state='queued'",rusqlite::params![id,task.attempt,previous as i64,task.event_version as i64]).map_err(|e|e.to_string())?;
@@ -144,6 +150,9 @@ impl ResourceService{
   }Ok(())
  }
  pub fn register_image_binding(&mut self,id:&str,policy:ImageEditPolicy)->Result<ImageBinding,String>{
+  self.register_preset_binding(id,policy,false)
+ }
+ pub fn register_preset_binding(&mut self,id:&str,policy:ImageEditPolicy,text_to_image:bool)->Result<ImageBinding,String>{
   policy.validate()?;
   let connection=self.gateway_connections()?.into_iter().find(|c|c.id==id).ok_or("connection not found")?;
   if connection.status!=ConnectionStatus::Ready{return Err("connection must pass authentication first".into())}
@@ -154,15 +163,17 @@ impl ResourceService{
   let serialized=serde_json::to_vec(&policy).map_err(|_|"invalid image policy")?;
   // Includes the protocol ID, so future protocol changes cannot alter old bindings.
   let protocol=crate::image_protocol::ImageProtocol::for_model(&policy.model);
+  let protocol=if text_to_image&&protocol==crate::image_protocol::ImageProtocol::OpenaiEdit{crate::image_protocol::ImageProtocol::OpenaiGenerate}else{protocol};
   if protocol==crate::image_protocol::ImageProtocol::GeminiImageChat && (!policy.qualities.is_empty()||!policy.sizes.is_empty()||policy.response_format.is_some()){return Err("此 Gemini Chat 模型使用默认尺寸和输出格式，请省略 size、quality、response_format".into())}
   if protocol==crate::image_protocol::ImageProtocol::SeedreamSingle && !policy.qualities.is_empty(){return Err("Seedream 单图接口不接受 quality 参数".into())}
   let mut hash=Sha256::new();hash.update(protocol.revision_prefix());hash.update(&serialized);
-  let reference=CapabilityRef{connection_id:id.into(),capability_id:"image-edit".into(),revision:format!("{:x}",hash.finalize())};
+  let capability_id=if text_to_image{"image-generate"}else{"image-edit"};
+  let reference=CapabilityRef{connection_id:id.into(),capability_id:capability_id.into(),revision:format!("{:x}",hash.finalize())};
   let mut parameters=BTreeMap::from([("prompt".into(),ParameterSpec::Text{required:true,max_length:32000})]);
   if !policy.sizes.is_empty(){parameters.insert("size".into(),ParameterSpec::Text{required:false,max_length:256});}
   if !policy.qualities.is_empty(){parameters.insert("quality".into(),ParameterSpec::Text{required:false,max_length:256});}
   let mut inputs=vec![RoleSpec{role:"source".into(),kinds:vec![ResourceKind::Image],min:1,max:1}];
-  if protocol==crate::image_protocol::ImageProtocol::GeminiImageChat{inputs.push(RoleSpec{role:"reference".into(),kinds:vec![ResourceKind::Image],min:0,max:u16::MAX});}
+  if text_to_image{inputs.clear();}else if protocol==crate::image_protocol::ImageProtocol::GeminiImageChat{inputs.push(RoleSpec{role:"reference".into(),kinds:vec![ResourceKind::Image],min:0,max:u16::MAX});}
   let capability=Capability{schema_version:1,reference:reference.clone(),inputs,outputs:vec![RoleSpec{role:"result".into(),kinds:vec![ResourceKind::Image],min:1,max:1}],parameters,permissions:BTreeSet::from(["network".into()]),execution:ExecutionTraits{progress:false,cancel:false,query:false,idempotency:false}};
   capability.validate().map_err(|_|"invalid image capability")?;
   let binding=ImageBinding{profile_id:connection.profile_id,policy,capability,protocol};let encoded=serde_json::to_string(&binding).map_err(|_|"invalid binding")?;
@@ -259,7 +270,7 @@ mod archive_probe;
   let input=host.import_bytes(bytes.into_inner(),"png","fixture".into(),Provenance{task_id:None,parent_ids:vec![]}).unwrap();
   let parameters=BTreeMap::from([("prompt".into(),ParameterValue::Text("fixture".into()))]);
   let preset=Preset{schema_version:1,id:"preset".into(),name:"fixture".into(),capability:first.capability.reference.clone(),parameters:parameters.clone(),cover_resource_id:None};
-  let request=TaskRequest{preset_version:None,schema_version:1,submission_id:"image-admission".into(),batch_id:None,preset_id:"preset".into(),capability:first.capability.reference.clone(),parameters,inputs:vec![ResourceRef{role:"source".into(),resource_id:input.resource.id.clone()}]};
+  let request=TaskRequest{text_input:None,preset_version:None,schema_version:1,submission_id:"image-admission".into(),batch_id:None,preset_id:"preset".into(),capability:first.capability.reference.clone(),parameters,inputs:vec![ResourceRef{role:"source".into(),resource_id:input.resource.id.clone()}]};
   let task=host.admit_image_task(request.clone(),&preset).unwrap();assert_eq!(host.admit_image_task(request.clone(),&preset).unwrap(),task);assert!(host.execute_next_mock().unwrap().is_none());assert!(host.retire(&input.resource.id).is_err());
   let executions:i64=host.store.connection.query_row("SELECT execution_count FROM attempts WHERE task_id=?1",[&task.id],|r|r.get(0)).unwrap();assert_eq!(executions,0);
   let mut conflict=request.clone();conflict.parameters.insert("prompt".into(),ParameterValue::Text("changed".into()));assert_eq!(host.admit_image_task(conflict,&preset).unwrap_err(),"submission_conflict");
@@ -353,7 +364,30 @@ impl ResourceService{
    inputs.extend(reference_ids.into_iter().map(|resource_id|ResourceRef{role:"reference".into(),resource_id}));
   }
   let preset=Preset{schema_version:1,id:submission.preset_id.clone(),name:card["name"].as_str().ok_or("invalid saved preset name")?.into(),capability:reference.clone(),parameters:parameters.clone(),cover_resource_id:None};
-  let request=TaskRequest{preset_version:Some(card["activeVersion"].as_u64().unwrap_or(1)),schema_version:1,submission_id:submission.submission_id,batch_id:submission.batch_id,preset_id:submission.preset_id,capability:reference,parameters,inputs};
+  let request=TaskRequest{text_input:None,preset_version:Some(card["activeVersion"].as_u64().unwrap_or(1)),schema_version:1,submission_id:submission.submission_id,batch_id:submission.batch_id,preset_id:submission.preset_id,capability:reference,parameters,inputs};
+  self.admit_image_task_encoded(request,&preset,encoded)
+ }
+ pub fn admit_text_submission(&mut self,submission:crate::tasks::TextSubmission,config:&serde_json::Value)->Result<Task,String>{
+  use rusqlite::OptionalExtension;
+  let encoded=serde_json::to_string(&submission).map_err(|_|"invalid submission")?;
+  let prior:Option<(String,String)>=self.store.connection.query_row("SELECT submission_json,task_json FROM tasks WHERE submission_id=?1",[&submission.submission_id],|r|Ok((r.get(0)?,r.get(1)?))).optional().map_err(|e|e.to_string())?;
+  if let Some((previous,task))=prior{
+   if previous!=encoded{return Err("submission_conflict".into())}
+   return serde_json::from_str(&task).map_err(|_|"invalid saved task".into())
+  }
+  if submission.target_scene!="main" || submission.description.trim().is_empty(){return Err("请填写本次描述并选择收纳区".into())}
+  let card=config["abilities"].as_array().and_then(|rows|rows.iter().find(|c|c["id"]==submission.preset_id)).ok_or("预设已不存在")?;
+  if card["generationType"]!="text-to-image" || card["activeVersion"].as_u64().unwrap_or(1)!=submission.preset_version{return Err("预设类型或版本已改变".into())}
+  let reference:CapabilityRef=serde_json::from_value(card["imageBinding"].clone()).map_err(|_|"请选择文生图模型绑定")?;
+  if reference.capability_id!="image-generate"{return Err("此绑定不支持文字生成".into())}
+  let fixed=card["prompt"].as_str().ok_or("缺少固定提示词")?;
+  let prompt=format!("{fixed}\n\n{}",submission.description);
+  if prompt.len()>32000{return Err("合并后的提示词超过 32000 字节".into())}
+  let mut parameters:Parameters=match card.get("imageParameters"){Some(v)=>serde_json::from_value(v.clone()).map_err(|_|"invalid saved parameters")?,None=>BTreeMap::new()};
+  if submission.expected_parameters.as_ref().is_some_and(|expected|expected!=&parameters){return Err("预设参数已改变，请重新提交".into())}
+  parameters.insert("prompt".into(),ParameterValue::Text(prompt));
+  let preset=Preset{schema_version:1,id:submission.preset_id.clone(),name:card["name"].as_str().ok_or("invalid name")?.into(),capability:reference.clone(),parameters:parameters.clone(),cover_resource_id:None};
+  let request=TaskRequest{text_input:Some(TextImageInput{description:submission.description,target_scene:submission.target_scene}),schema_version:1,submission_id:submission.submission_id,batch_id:submission.batch_id,preset_id:submission.preset_id,preset_version:Some(submission.preset_version),capability:reference,parameters,inputs:vec![]};
   self.admit_image_task_encoded(request,&preset,encoded)
  }
  /// Host supplies its saved preset snapshot, never a frontend-authored replacement.

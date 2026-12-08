@@ -395,6 +395,7 @@ pub fn run(){let context=tauri::tauri_build_context!();let stop=Arc::new(AtomicB
   crate::resource_commands::migration_activate,
   crate::resource_commands::resource_import,
   crate::resource_commands::preset_model_choices,
+  crate::resource_commands::register_preset_binding,
   crate::resource_commands::preset_edit,
   crate::resource_commands::preset_reference_preview,
   crate::resource_commands::add_reference_preset,

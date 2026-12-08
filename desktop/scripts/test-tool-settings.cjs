@@ -6,6 +6,7 @@ const {JSDOM} = require('../node_modules/jsdom');
 async function fixture({loseReply, loseRead}) {
   const dom = new JSDOM('<main></main>', {runScripts: 'outside-only'});
   const w = dom.window;
+  w.eval(fs.readFileSync(require.resolve('../ui/icons.js'),'utf8'));
   w.eval(fs.readFileSync(require.resolve('../ui/tool-settings.js'), 'utf8'));
   const tools = {ink: {entryVisible: true, installedVersion: null, enabled: false, revision: 0}};
   let reads = 0;
@@ -26,7 +27,7 @@ async function fixture({loseReply, loseRead}) {
       if (loseReply) throw Error('reply unavailable');
       return tools.ink;
     }};
-  await w.quickgenToolSettings.page().mount(ctx);
+  await w.quickgenToolSettings.page('ink').mount(ctx);
   const input = ctx.root.querySelector('input');
   Object.defineProperty(input, 'files', {value: [{size: 1, arrayBuffer: async () => Uint8Array.of(1).buffer}]});
   await input.onchange();

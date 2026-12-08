@@ -201,7 +201,7 @@ pub fn adopt_legacy_copy(root:&Path,first:&Path,second:&Path)->Result<(),String>
 
 #[tauri::command]
 pub async fn tools_install_package(window: tauri::WebviewWindow, bytes: Vec<u8>, expected_revision: u64) -> Result<ToolRecord, String> {
-    if !matches!(window.label(),"manager"|"library") { return Err("仅设置可以安装工具".into()); }
+    if !matches!(window.label(),"manager"|"library") { return Err("仅工具详情可以安装工具".into()); }
     let app = window.app_handle().clone();
     let root = crate::runtime_paths::data(&app)?;
     let record = tauri::async_runtime::spawn_blocking(move || install(&root, &bytes, expected_revision))
@@ -212,7 +212,7 @@ pub async fn tools_install_package(window: tauri::WebviewWindow, bytes: Vec<u8>,
 
 #[tauri::command]
 pub async fn tools_uninstall(window:tauri::WebviewWindow,id:ToolId,expected_revision:u64)->Result<ToolRecord,String>{
-    if !matches!(window.label(),"manager"|"library"){return Err("仅设置可以卸载工具".into())}
+    if !matches!(window.label(),"manager"|"library"){return Err("仅工具详情可以卸载工具".into())}
     let app=window.app_handle().clone();
     let root=crate::runtime_paths::data(&app)?;
     let result=tauri::async_runtime::spawn_blocking(move||uninstall(&root,id,expected_revision)).await.map_err(|e|e.to_string())?;
@@ -266,7 +266,7 @@ fn uninstall(root:&Path,id:ToolId,expected:u64)->Result<ToolRecord,String>{
 #[tauri::command]
 pub async fn tools_set_enabled(window: tauri::WebviewWindow, id: ToolId, enabled: bool,
     expected_revision: u64, clear_revision: Option<u64>) -> Result<ToolRecord,String> {
-    if !matches!(window.label(),"manager"|"library") {return Err("仅设置可以启停工具".into())}
+    if !matches!(window.label(),"manager"|"library") {return Err("仅工具详情可以启停工具".into())}
     let app=window.app_handle().clone();
     let root=crate::runtime_paths::data(&app)?;
     let work_app=app.clone();

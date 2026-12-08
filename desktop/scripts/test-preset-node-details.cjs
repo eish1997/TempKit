@@ -6,7 +6,7 @@ const fixture='details-fixture',prompt='保留山脊轮廓与层次。',negative
 module.exports=async function check({board,webview,until,root,restart}){
  const ev=board.evaluate,scene=()=>ev("window.__TAURI__.core.invoke('scene_snapshot')");
  async function managerWork(work){
-  await ev("window.__TAURI__.core.invoke('open_manager',{mode:'library'}).then(()=>window.__TAURI__.core.invoke('show_manager'))");
+  await ev("window.__TAURI__.core.invoke('open_manager',{mode:'add'}).then(()=>window.__TAURI__.core.invoke('show_manager'))");
   const manager=await webview('manager');
   try{return await work(manager.evaluate);}finally{await manager.evaluate("window.__TAURI__.core.invoke('close_manager')");manager.close();}
  }

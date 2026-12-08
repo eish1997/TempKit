@@ -20,6 +20,7 @@ async function webview(page,owner) {
     let list;try{list=await (await fetch(endpoint + '/json/list')).json();}catch{return false;}
     return list.find(t => {
       const u = new URL(t.url);
+      if(page==='library')return t.type==='page'&&u.hostname==='tauri.localhost'&&u.pathname==='/manager.html'&&u.searchParams.get('mode')==='library';
       return t.type === 'page' && (['ink','note'].includes(page)?u.hostname==='qgtool.localhost'&&u.pathname.endsWith('/'+page+'.html')&&(!owner||u.searchParams.get('id')===owner):u.hostname==='tauri.localhost'&&u.pathname==='/'+page+'.html');
     });
   }, page);
@@ -109,10 +110,10 @@ function hittable(selector) {
  }
  if(process.argv[6]==='panel-actions'){await require('./test-plugin-context-actions.cjs')({board,webview,until,root,candidate:process.argv[7]});return;}
  if(process.argv[6]==='tool-baseline'){
-  await ev("document.querySelector('#settings').click()");
-  const settings=await webview('manager');
+  await ev("document.querySelector('#library').click()");
+  const settings=await webview('library');
   try{
-   await settings.click('#settings-tools');await until(()=>settings.evaluate("!!document.querySelector('#tool-install')"),'tool settings');
+   await settings.evaluate("document.querySelector('#tool-notes').click()");await until(()=>settings.evaluate("!!document.querySelector('#tool-install')"),'tool settings');
    await settings.chooseFile(path.join(__dirname,'../evidence/tool-plugins/p5-packages/isolated-panel-packages/notes-1.0.4-8a31cd9a6b39.qgtool'),'input[type=file]');
    await until(()=>settings.evaluate("!!document.querySelector('#tool-toggle-notes')&&!document.querySelector('#tool-check-updates').disabled"),'local install complete');
    await settings.evaluate("document.querySelector('#tool-toggle-notes').click()");
@@ -204,7 +205,7 @@ function hittable(selector) {
   assert.equal(persisted.versions.length,2);assert.equal(persisted.activeVersion,2);assert.equal(persisted.outputCount,8);
   assert.equal(persisted.versions[1].outputCount,3);assert(persisted.cover.startsWith('data:image/png'));assert.equal(persisted.referenceResourceIds.length,1);return;
  }
- const card='.ability[data-preset=clay]';if(process.argv[4]==='restart'){await rightClick(card);await until(()=>ev("document.querySelector('.card-options div:last-of-type button[aria-pressed=true]')?.textContent==='2×'"),'restarted count');return;}
+ const card='.ability[data-preset=clay]';if(process.argv[4]==='restart'){await board.click(card);await until(()=>ev("document.querySelector('.card-options div:last-of-type button[aria-pressed=true]')?.textContent==='2×'"),'restarted count');return;}
  if(process.argv[6]==='picker'){
  await ev("document.querySelector('#add-ability').click()");
  const pickerEditor=await webview('manager');
@@ -230,8 +231,7 @@ function hittable(selector) {
  console.log('Windows file dialog cancel, select, preview, edit and save passed');return;
  }
  await ev("if(document.querySelector('#pin').getAttribute('aria-pressed')!=='true')document.querySelector('#pin').click()");
- await board.click(card);assert.equal(await ev("!!document.querySelector('.card-options')"),false);
- await rightClick(card);
+ await board.click(card);assert.equal(await ev("!!document.querySelector('.remove-panel-card')"),false);
  await until(()=>ev("document.querySelectorAll('.card-options button:disabled').length===11"),'parameters');
  const disabledLabels=await ev("Array.from(document.querySelectorAll('.card-options button:disabled'),b=>b.textContent)");
  assert.deepEqual(disabledLabels,['1:1','16:9','9:16','4:3','3:4','3:2','2:3','21:9','1K','2K','4K']);
@@ -243,7 +243,7 @@ function hittable(selector) {
  await until(()=>ev("!document.querySelector('.card-options')"),'main window focus loss');
  const focusManager=await webview('manager');
  try{await until(()=>focusManager.evaluate("Boolean(document.querySelector('#card-clay'))"),'library ready');await focusManager.evaluate("document.getElementById('dismiss').onclick()");}finally{focusManager.close();}
- await rightClick(card);
+ await board.click(card);
  const counts='.card-options div:last-of-type button';
  assert.deepEqual(await ev("Array.from(document.querySelectorAll('.card-options div:last-of-type button'),b=>b.textContent)"),['1×','2×','4×','8×','16×']);
  assert(await ev("Array.from(document.querySelectorAll('.card-options [role=group]')).every(g=>g.scrollWidth<=g.clientWidth&&new Set(Array.from(g.children,b=>b.offsetTop)).size===1)"));
@@ -271,7 +271,7 @@ function hittable(selector) {
  await until(()=>ev("!document.querySelector('.ability[data-preset=clay]')"),'hidden');
  const hidden=await read();assert(hidden.panelHidden);assert.equal(hidden.outputCount,2);
  await ev("window.__TAURI__.core.invoke('add_ability',{ability:{id:'clay',name:'fixture',prompt:'fixture',cover:''}})");
- await rightClick(card);assert.equal((await read()).name,hidden.name);
+ await board.click(card);assert.equal((await read()).name,hidden.name);
  await until(()=>ev("document.querySelector('.card-options div:last-of-type button[aria-pressed=true]')?.textContent==='2×'"),'restored');
  await board.send('Input.dispatchKeyEvent',{type:'keyDown',key:'Escape',windowsVirtualKeyCode:27});
  const a=await board.point(card),b=await board.point('.ability[data-preset=material]');
@@ -300,7 +300,7 @@ function hittable(selector) {
  await until(()=>ev("Boolean(document.querySelector("+JSON.stringify(selector)+"))"),'custom visible');
  for(const [x,y] of [[2,2],[-1,2],[2,-1],[-1,-1]]){
  await ev("(()=>{const el=document.querySelector("+JSON.stringify(selector)+");document.body.append(el);Object.assign(el.style,{position:'fixed',left:"+JSON.stringify(x<0?'calc(100vw - 88px)':'2px')+",top:"+JSON.stringify(y<0?'calc(100vh - 50px)':'2px')+",width:'84px',height:'46px',zIndex:'999'});})()");
- await rightClick(selector);
+ await board.click(selector);
  await until(()=>ev("document.querySelectorAll('.card-options button:disabled').length===11"),'edge panel');
  assert(await ev("Array.from(document.querySelectorAll('.card-options button')).every(b=>{const r=b.getBoundingClientRect();return b.contains(document.elementFromPoint(r.left+r.width/2,r.top+r.height/2))})"));
  await board.send('Input.dispatchKeyEvent',{type:'keyDown',key:'Escape',windowsVirtualKeyCode:27});
@@ -375,7 +375,7 @@ function hittable(selector) {
   assert.deepEqual(afterDelete.sort(),groups.map(g=>g.id).sort());
   await manager.click('#dismiss');
 
-  await ev("document.querySelector('#notch').click();document.querySelector('.ability[data-preset=trial-fixture]').scrollIntoView({block:'center'})");await rightClick(selector);await board.click('.card-options [role=group]:last-of-type button:nth-child(4)');
+  await ev("document.querySelector('#notch').click();document.querySelector('.ability[data-preset=trial-fixture]').scrollIntoView({block:'center'})");await board.click(selector);await board.click('.card-options [role=group]:last-of-type button:nth-child(4)');
   await until(()=>ev("window.__TAURI__.core.invoke('load_config').then(c=>{const a=c.abilities.find(a=>a.id==='trial-fixture');return a.outputCount===8&&a.versions.length===2&&a.versions[1].outputCount===3})"),'quick parameters preserve version');
   await ev("document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))");}finally{manager.close();}
  await ev("document.querySelector('#add-ability').click()");

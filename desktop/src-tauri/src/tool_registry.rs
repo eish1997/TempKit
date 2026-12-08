@@ -185,7 +185,7 @@ use tauri::Manager;
 #[tauri::command]
 pub fn tools_order(window:tauri::WebviewWindow,order:Vec<ToolId>,revisions:Vec<u64>)->Result<(),String>{
     use tauri::Emitter;
-    if !matches!(window.label(),"manager"|"main"){return Err("仅设置或主面板可以调整入口顺序".into())}
+    if !matches!(window.label(),"manager"|"library"|"main"){return Err("仅工具详情或主面板可以调整入口顺序".into())}
     let app=window.app_handle();
     crate::storage::order_tools_dir(&crate::runtime_paths::data(app)?,order,revisions)?;
     app.emit("config-changed","toolRegistry").map_err(|e|e.to_string())

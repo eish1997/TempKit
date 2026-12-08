@@ -82,7 +82,7 @@ function hittable(selector) {
 (async()=>{
  const board=await webview('board');let ink,manager;const result={physicalInputTest:false,checks:[]};
  try{
-  await until(()=>board.evaluate("typeof document.querySelector('#files')?.onchange==='function'"),'main ready');await pause(500);await board.evaluate("document.querySelector('#settings').click()");manager=await webview('manager');await until(()=>manager.evaluate("typeof document.querySelector('#settings-tools')?.onclick==='function'"),'manager ready');
+  await until(()=>board.evaluate("typeof document.querySelector('#files')?.onchange==='function'"),'main ready');await pause(500);await board.evaluate("document.querySelector('#settings').click()");manager=await webview('manager');await until(()=>manager.evaluate("typeof document.querySelector('#settings-updates')?.onclick==='function'"),'manager ready');
   const invoke=(cmd,args={})=>manager.evaluate(`window.__TAURI__.core.invoke(${JSON.stringify(cmd)},${JSON.stringify(args)})`);
   const dir=path.resolve(__dirname,'../dist/local-tool-builds/packages'),file=fs.readdirSync(dir).find(n=>n.startsWith('ink-')&&n.endsWith('.qgtool'));const bytes=fs.readFileSync(path.join(dir,file));
   let state=await invoke('tools_read');const oldPath=path.resolve(__dirname,'../dist/ink-regions/packages-1.0.7/ink-1.0.7-1479de8b90be.qgtool'),oldBytes=fs.readFileSync(oldPath),oldHash=require('node:crypto').createHash('sha256').update(oldBytes).digest('hex'),newHash=require('node:crypto').createHash('sha256').update(bytes).digest('hex');

@@ -219,7 +219,7 @@ def run(exe, sha, out):
             hashes=[hashlib.sha256(f.read_bytes()).hexdigest() for f in originals]
             args={'ability':{'id':'drop-three','name':'外拖三图','cover':'','prompt':'三图顺序测试'},'images':[
                 ['data:image/jpeg;base64,'+base64.b64encode(f.read_bytes()).decode(),f.name] for f in originals]}
-            board.evaluate("window.__TAURI__.core.invoke('open_manager',{mode:'library'}).then(()=>window.__TAURI__.core.invoke('show_manager'))")
+            board.evaluate("window.__TAURI__.core.invoke('open_manager',{mode:'add'}).then(()=>window.__TAURI__.core.invoke('show_manager'))")
             library=wait(lambda:next((p for p in source.contexts[0].pages if '/manager.html' in p.url),None),'library page')
             library.evaluate("args=>window.__TAURI__.core.invoke('add_reference_preset',args)",args)
             library.evaluate("window.__TAURI__.core.invoke('close_manager')")
@@ -334,7 +334,7 @@ def run(exe, sha, out):
             wait(lambda:board.evaluate("!document.querySelector('.node-detail')"),'native blur closes details')
             result['externalFocusClosedDetails']=True
             legacy_ref=board.evaluate("window.__TAURI__.core.invoke('load_config').then(c=>c.abilities.find(a=>a.id==='drop-three').referenceResourceIds[1])")
-            board.evaluate("window.__TAURI__.core.invoke('open_manager',{mode:'library'}).then(()=>window.__TAURI__.core.invoke('show_manager'))")
+            board.evaluate("window.__TAURI__.core.invoke('open_manager',{mode:'add'}).then(()=>window.__TAURI__.core.invoke('show_manager'))")
             library=wait(lambda:next((p for p in source.contexts[0].pages if '/manager.html' in p.url),None),'library reopened')
             library.evaluate("id=>window.__TAURI__.core.invoke('add_ability',{ability:{id:'legacy-export',name:'旧单图',prompt:'单图',referenceResourceId:id,cover:''}})",legacy_ref)
             library.evaluate("window.__TAURI__.core.invoke('close_manager')")

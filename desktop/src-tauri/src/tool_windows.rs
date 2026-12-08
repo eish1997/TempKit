@@ -448,9 +448,9 @@ fn probe(app: &tauri::AppHandle) -> Result<Value, String> {
     let bytes = std::fs::read(root.join("sample.qgtool")).map_err(|e| e.to_string())?;
     let expected = crate::official_tools::verify(&bytes)?.info;
     if expected.id != ToolId::Ink { return Err("需要官方画笔包".into()) }
-    let manager = app.get_webview_window("manager").ok_or("设置窗口未创建")?;
-    wait_page(&manager, "!!document.querySelector('#settings-tools')")?;
-    manager.eval("document.querySelector('#settings-tools').click()").map_err(|e| e.to_string())?;
+    let manager = app.get_webview_window("library").ok_or("资产库窗口未创建")?;
+    wait_page(&manager, "!!document.querySelector('#tool-ink')")?;
+    manager.eval("document.querySelector('#tool-ink').click()").map_err(|e| e.to_string())?;
     wait_page(&manager, "document.querySelector('[data-tool=ink]')?.textContent.includes('未安装')")?;
     let script = r#"(() => {
       const data = Uint8Array.from(atob('PACKAGE_DATA'), c => c.charCodeAt(0));

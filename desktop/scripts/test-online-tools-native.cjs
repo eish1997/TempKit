@@ -20,6 +20,7 @@ async function webview(page) {
     const list = await (await fetch(endpoint + '/json/list')).json();
     return list.find(t => {
       const u = new URL(t.url);
+      if(page==='library')return t.type==='page'&&u.hostname==='tauri.localhost'&&u.pathname==='/manager.html'&&u.searchParams.get('mode')==='library';
       return t.type === 'page' && (page==='ink'?u.hostname==='qgtool.localhost'&&u.pathname.endsWith('/ink.html'):u.hostname==='tauri.localhost'&&u.pathname==='/'+page+'.html');
     });
   }, page);
@@ -84,14 +85,14 @@ function hittable(selector) {
  const result={physicalInputTest:false,online:process.argv[4]==='True',checks:[]};
  try{
   await until(()=>board.evaluate("typeof document.querySelector('#settings')?.onclick==='function'"),'main ready');
-  await board.click('#settings');manager=await webview('manager');
-  await until(()=>manager.evaluate("typeof document.querySelector('#settings-tools')?.onclick==='function'"),'settings ready');
-  await manager.click('#settings-tools');
+  await board.click('#library');manager=await webview('library');
+  await until(()=>manager.evaluate("typeof document.querySelector('#tool-ink')?.onclick==='function'"),'settings ready');
+  await manager.evaluate("document.querySelector('#tool-ink').click()");
   await until(()=>manager.evaluate("!!document.querySelector('[data-online-install=ink]')"),'catalog ready');
   const invoke=(cmd,args={})=>manager.evaluate(`window.__TAURI__.core.invoke(${JSON.stringify(cmd)},${JSON.stringify(args)})`);
   const initial=await invoke('tools_read');assert.equal(initial.online.available,true);assert.equal(initial.tools.ink.installedVersion,null);
   assert.equal(initial.online.entries.find(p=>p.id==='ink').version,'1.0.6');
-  await assert.rejects(()=>board.evaluate("window.__TAURI__.core.invoke('tools_refresh_catalog')"),/仅工具设置/);
+  await assert.rejects(()=>board.evaluate("window.__TAURI__.core.invoke('tools_refresh_catalog')"),/仅资产库工具详情/);
   await manager.screenshot('online-tools-light');
   await invoke('save_config',{section:'theme',value:'dark'});await pause(250);await manager.screenshot('online-tools-dark');
   result.checks.push('actual default Windows WebView reads signed catalog and rejects main-window administration');
@@ -106,11 +107,12 @@ function hittable(selector) {
    const oldFile=fs.readdirSync(baseline).find(n=>n.startsWith('ink-1.0.5-')&&n.endsWith('.qgtool'));
    const old=await invoke('tools_install_package',{bytes:Array.from(fs.readFileSync(path.join(baseline,oldFile))),expectedRevision:0});
    await invoke('tools_set_enabled',{id:'ink',enabled:true,expectedRevision:old.revision,clearRevision:null});
-   await manager.click('#back');await manager.click('#settings-tools');
+   await manager.evaluate("document.querySelector('.editor-close').click()");await manager.evaluate("document.querySelector('#tool-ink').click()");
    await until(()=>manager.evaluate("document.querySelector('[data-online-install=ink]')?.disabled===true"),'enabled update blocked');
    await manager.click('#tool-toggle-ink');
    await until(async()=>!(await invoke('tools_read')).tools.ink.enabled,'old ink saved and disabled');
    for(const id of ['ink','notes']){
+    await manager.evaluate("document.querySelector('#tool-"+id+"').click()");
     await manager.click(`[data-online-install=${id}]`);
     const deadline=Date.now()+100000;
     let state;
@@ -125,7 +127,7 @@ function hittable(selector) {
     await assert.rejects(()=>invoke('tools_download_install',{id,sha256:initial.online.entries.find(p=>p.id===id).sha256,expectedRevision:0}),/改变/);
    }
    result.checks.push('real public catalog; ink 1.0.5 stop/update to 1.0.6/re-enable and fresh notes install; stale submissions rejected');
-   await manager.click('#back');await manager.click('#settings-tools');
+   await manager.evaluate("document.querySelector('.editor-close').click()");await manager.evaluate("document.querySelector('#tool-ink').click()");
    await until(()=>manager.evaluate("document.body.textContent.includes('1.0.6 · 已启用')"),'return reconciles installed version');
    await manager.screenshot('online-tools-installed');
    const cfg=JSON.parse(fs.readFileSync(path.join(root,'config.json'),'utf8'));

@@ -2,6 +2,7 @@
   "core": [
     "board.html",
     "bookmark-pin.png",
+    "pencil-cursor.png",
     "board.css",
     "preset-cards.css",
     "preset-parameters.css",

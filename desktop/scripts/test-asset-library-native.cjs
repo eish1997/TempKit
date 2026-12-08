@@ -142,7 +142,7 @@ module.exports=async function({board,webview,until,root,restart}){
   await until(()=>ev("!document.querySelector('#tool-notes')"),'host notification updates panel filter without local redraw');
   await click('#dismiss');
   await until(()=>board.evaluate("!!document.querySelector('#abilities [data-preset=character]')"),'back on panel');
-  await board.evaluate("const restoredCard=document.querySelector('#abilities [data-preset=character]');restoredCard.scrollIntoView({block:'center'});restoredCard.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,clientX:restoredCard.getBoundingClientRect().left+5,clientY:restoredCard.getBoundingClientRect().top+5}))");
-  await until(()=>board.evaluate("!!document.querySelector('.card-options')"),'re-added preset opens panel controls');
+  await board.evaluate("const restoredCard=document.querySelector('#abilities [data-preset=character]');restoredCard.scrollIntoView({block:'center'});restoredCard.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}))");
+  await until(()=>board.evaluate("!!document.querySelector('.card-options [role=group]')"),'re-added preset opens panel controls');
  }finally{manager.close();}
 };

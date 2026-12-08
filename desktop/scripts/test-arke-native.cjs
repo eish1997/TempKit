@@ -20,6 +20,7 @@ async function webview(page) {
     const list = await (await fetch(endpoint + '/json/list')).json();
     return list.find(t => {
       const u = new URL(t.url);
+      if(page==='library')return t.type==='page'&&u.hostname==='tauri.localhost'&&u.pathname==='/manager.html'&&u.searchParams.get('mode')==='library';
       return t.type === 'page' && u.hostname === 'tauri.localhost' && u.pathname === '/' + page + '.html';
     });
   }, page);
@@ -83,9 +84,9 @@ function hittable(selector) {
  const board=await webview('board');let manager;
  try{
   await until(()=>board.evaluate("typeof document.querySelector('#settings')?.onclick==='function'"),'board ready');
-  await board.evaluate("document.querySelector('#settings').click()");manager=await webview('manager');
-  await until(()=>manager.evaluate("typeof document.querySelector('#settings-tools')?.onclick==='function'"),'settings ready');
-  await manager.evaluate("document.querySelector('#settings-tools').click()");
+  await board.evaluate("document.querySelector('#library').click()");manager=await webview('library');
+  await until(()=>manager.evaluate("typeof document.querySelector('#tool-arke')?.onclick==='function'"),'settings ready');
+  await manager.evaluate("document.querySelector('#tool-arke').click()");
   await until(()=>manager.evaluate("!!document.querySelector('#tool-add-arke')"),'tool page ready');
   await manager.screenshot('tools-before');
   // Exercise the actual settings action and Rust downloader, not a fake service.

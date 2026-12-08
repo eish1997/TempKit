@@ -82,7 +82,7 @@ function hittable(selector) {
 (async()=>{
  const board=await webview('board');let manager,ink;const report={physicalInputTest:false,cases:[]};
  try{
-  await until(()=>board.evaluate("typeof document.querySelector('#settings')?.onclick==='function'"),'main ready');await board.evaluate("document.querySelector('#settings').click()");manager=await webview('manager');await until(()=>manager.evaluate("typeof document.querySelector('#settings-tools')?.onclick==='function'"),'manager');
+  await until(()=>board.evaluate("typeof document.querySelector('#settings')?.onclick==='function'"),'main ready');await board.evaluate("document.querySelector('#settings').click()");manager=await webview('manager');await until(()=>manager.evaluate("typeof document.querySelector('#settings-updates')?.onclick==='function'"),'manager');
   const invoke=(cmd,args={})=>manager.evaluate(`window.__TAURI__.core.invoke(${JSON.stringify(cmd)},${JSON.stringify(args)})`);
   const dir=path.resolve(__dirname,'../dist/ink-fill-seams/packages'),file=fs.readdirSync(dir).find(n=>n.startsWith('ink-')&&n.endsWith('.qgtool'));
   await invoke('tools_install_package',{bytes:Array.from(fs.readFileSync(path.join(dir,file))),expectedRevision:0});let tools=await invoke('tools_read');await invoke('tools_set_enabled',{id:'ink',enabled:true,expectedRevision:tools.tools.ink.revision,clearRevision:null});tools=await invoke('tools_read');await board.evaluate(`window.__TAURI__.core.invoke('ink_set_active',{enabled:true,toolGeneration:${tools.runtime.ink.generation}})`);ink=await webview('ink');await until(()=>ink.evaluate("typeof document.querySelector('#ink')?.onpointerdown==='function'"),'ink ready');

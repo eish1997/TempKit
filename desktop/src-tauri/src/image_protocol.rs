@@ -9,7 +9,7 @@ pub struct ImageEditPolicy{pub model:String,pub sizes:Vec<String>,pub qualities:
 pub struct EditBody{pub protocol:ImageProtocol,pub content_type:String,pub bytes:Vec<u8>}
 #[derive(Clone,Copy,Default,PartialEq,Eq,Serialize,Deserialize)]
 #[serde(rename_all="snake_case")]
-pub enum ImageProtocol { #[default] OpenaiEdit, SeedreamSingle, GeminiImageChat }
+pub enum ImageProtocol { #[default] OpenaiEdit, OpenaiGenerate, SeedreamSingle, GeminiImageChat }
 impl ImageProtocol {
  pub fn for_model(model:&str)->Self {
   match model {
@@ -20,7 +20,23 @@ impl ImageProtocol {
  }
  pub fn is_legacy(&self)->bool { *self==Self::OpenaiEdit }
  pub fn revision_prefix(self)->&'static [u8] {
-  match self {Self::OpenaiEdit=>b"openai-image-edit-v1\0",Self::SeedreamSingle=>b"seedream-single-v1\0",Self::GeminiImageChat=>b"gemini-image-chat-ordered-references-v3\0"}
+  match self {Self::OpenaiEdit=>b"openai-image-edit-v1\0",Self::OpenaiGenerate=>b"openai-image-generate-v1\0",Self::SeedreamSingle=>b"seedream-single-v1\0",Self::GeminiImageChat=>b"gemini-image-chat-ordered-references-v3\0"}
+ }
+ pub fn build_text(self,policy:&ImageEditPolicy,parameters:&Parameters)->Result<EditBody,String>{
+  let fields=edit_fields(policy,parameters)?;
+  let mut body=serde_json::json!({"n":1});
+  for (name,value) in fields {if name!="n"{body[name]=value.into();}}
+  match self{
+   Self::OpenaiGenerate=>{},
+   Self::SeedreamSingle=>{body["sequential_image_generation"]="disabled".into();body["stream"]=false.into();},
+   Self::GeminiImageChat=>{
+    let prompt=body.as_object_mut().unwrap().remove("prompt").ok_or("missing prompt")?;
+    body["messages"]=serde_json::json!([{"role":"user","content":[{"type":"text","text":prompt}]}]);
+    body["stream"]=false.into();body["max_tokens"]=if policy.model.starts_with("gemini-3-pro-image"){1280}else{2048}.into();
+   },
+   Self::OpenaiEdit=>return Err("文字请求不能使用图片编辑端点".into())
+  }
+  Ok(EditBody{protocol:self,content_type:"application/json".into(),bytes:serde_json::to_vec(&body).map_err(|_|"invalid text image request")?})
  }
  pub fn build(self,policy:&ImageEditPolicy,parameters:&Parameters,mime:&str,image:&[u8],boundary:&str)->Result<EditBody,String>{
   self.build_with_reference(policy,parameters,mime,image,boundary,&[])

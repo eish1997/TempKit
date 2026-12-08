@@ -52,6 +52,7 @@ textarea.model-id{width:100%;height:auto;min-height:48px;max-height:120px;overfl
 
 .preset-editor{display:grid;gap:4px;--hover:var(--border)}
 .preset-editor textarea{height:48px;min-height:48px;resize:none;padding:8px}
+.preset-editor textarea:focus-visible{outline:2px solid var(--text);outline-offset:-2px}
 .preset-editor .preset-parameters{padding:5px;border:1px solid var(--border);border-radius:8px}
 .preset-editor .preset-parameters button{font-size:10px;min-height:23px;padding:1px 2px}
 .preset-editor .preset-parameters svg{width:15px;height:15px}
@@ -168,3 +169,47 @@ textarea.model-id{width:100%;height:auto;min-height:48px;max-height:120px;overfl
 .preset-detail-fields{flex:1;min-height:0;overflow:auto;display:grid;align-content:start;gap:4px}
 .library-editor .version-actions{flex:none;border-top:1px solid var(--border);padding-top:6px}
 .library-editor .editor-error{max-height:25%;overflow:auto}
+
+.preset-create-choices{display:grid;gap:4px}
+.preset-choice-row{display:flex;flex-wrap:wrap;gap:3px}
+.preset-choice-row label{position:relative;display:flex;flex:1 1 auto;min-width:0;max-width:100%;margin:0;cursor:pointer}
+.preset-choice-row input{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:pointer}
+.preset-choice-row span{display:grid;place-items:center;width:100%;min-height:23px;padding:2px 5px;border:1px solid var(--border);border-radius:7px;background:var(--surface);color:var(--muted);text-align:center;overflow-wrap:anywhere;font:600 10px/1.25 'Segoe UI',sans-serif}
+.preset-choice-row input:checked+span{background:var(--text);color:var(--bg)}
+.preset-choice-row input:focus-visible+span{outline:2px solid var(--text);outline-offset:1px}
+@media(hover:hover){.preset-choice-row label:hover input:not(:checked)+span{background:var(--border);color:var(--text)}}
+
+.library-tool-detail{display:flex;flex-direction:column;min-height:0;overflow:hidden}
+
+/* Tool entries use the panel artwork at launcher size in both library views. */
+.asset-library .tool-app{position:relative;isolation:isolate;width:60px;box-sizing:border-box;border-radius:var(--radius,var(--ui-radius));padding:0;background:transparent;text-align:center;cursor:pointer}
+.tool-art{display:grid;place-items:center;width:60px;height:60px;margin:auto;border-radius:var(--radius,var(--ui-radius));background:var(--surface);border:1px solid var(--border);box-sizing:border-box}
+.tool-art img,.tool-art>svg{display:block;width:76%;height:76%;object-fit:contain;pointer-events:none}
+.tool-art .note-stack-icon{position:relative;display:block;width:36px;height:34px;transform:scale(1.25)}
+.tool-art .note-stack-icon i{position:absolute;width:26px;height:28px;top:3px;border:2px solid #151412;border-radius:2px;box-sizing:border-box}
+.tool-art .note-stack-icon i:first-child{left:2px;transform:rotate(-7deg);background:linear-gradient(145deg,#c8b580,#ad9865)}
+.tool-art .note-front{left:7px;transform:rotate(4deg);background:linear-gradient(145deg,#fff0c8,#ebd8a8)}
+.tool-art .note-writing{position:absolute;inset:0;width:100%;height:100%}
+.tool-art .note-rules{stroke:#9d885c;opacity:.23;stroke-width:.55}
+.tool-art .note-ink{display:none}
+.tool-name{display:block;margin-top:5px;color:var(--text);font-size:12px;font-weight:600;line-height:1.25;overflow-wrap:anywhere}
+.tool-app.selected::before{display:none}
+.tool-app.selected .tool-art,.tool-app:focus-visible .tool-art{outline:2px solid var(--text);outline-offset:-2px}
+.tool-app:hover .tool-art{background:color-mix(in srgb,var(--text) 5%,var(--surface))}
+.tool-detail-pane{padding:13px 12px 8px}
+.tool-detail-pane>header{display:flex;justify-content:flex-start;align-items:center;gap:10px;height:auto;margin:0 20px 0 0}
+.tool-detail-pane>header .tool-art{margin:0;width:48px;height:48px;flex:none}
+.tool-detail-pane>header strong{font-size:16px;line-height:1.35}
+.tool-detail-pane>p:not(.editor-error){margin:10px 0 12px;color:var(--muted);line-height:1.6}
+.library-tool-detail .tool-list{margin:0}
+.library-tool-detail .tool-list [data-tool]{border:0;border-radius:0;padding:0;gap:6px}
+.library-tool-detail .tool-summary{padding-bottom:4px;font-size:12px;color:var(--text)}
+.library-tool-detail .tool-summary::before{content:'';display:inline-block;width:6px;height:6px;background:currentColor;border-radius:50%;margin-right:6px;vertical-align:middle}
+.tool-detail-scroll{flex:1;min-height:0;overflow:auto}
+.tool-detail-scroll p:empty{display:none}
+.tool-actions{display:flex;align-items:center;gap:4px;flex-wrap:wrap;flex:none;border-top:1px solid var(--border);padding-top:6px}
+.tool-context-actions,.tool-context-actions>div{display:contents}
+.tool-actions button{position:relative;flex:1 1 28px;min-width:28px;min-height:28px;padding:3px}
+.tool-actions button[hidden]{display:none}
+.tool-actions .editor-close{position:static}
+.library-tool-detail .tool-primary:enabled{color:var(--bg);background:var(--text);border-color:var(--text)}
